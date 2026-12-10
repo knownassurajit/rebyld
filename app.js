@@ -39,6 +39,50 @@ function ssSet(newKey, value) {
   sessionStorage.setItem(newKey, value);
 }
 
+// ================================================================
+// DEVICE HAPTICS & NATIVE BRIDGE HELPER
+// ================================================================
+function triggerHaptic(pattern = 40) {
+  if (typeof window !== 'undefined' && window.AndroidBridge && typeof window.AndroidBridge.vibrate === 'function') {
+    try {
+      const ms = Array.isArray(pattern) ? (pattern[0] || 40) : (Number(pattern) || 40);
+      window.AndroidBridge.vibrate(ms);
+      return;
+    } catch (_) {}
+  }
+  if (typeof navigator !== 'undefined' && navigator.vibrate) {
+    try { navigator.vibrate(pattern); } catch (_) {}
+  }
+}
+
+// ================================================================
+// SYSTEM BACK-NAVIGATION DISPATCHER (Android / PWA container)
+// ================================================================
+window.handleAndroidBack = function() {
+  const drawerEl = document.getElementById('drawer');
+  if (drawerEl && drawerEl.classList.contains('active')) {
+    if (typeof closeDrawer === 'function') closeDrawer();
+    return true;
+  }
+  const settingsModalEl = document.getElementById('settingsModal');
+  if (settingsModalEl && settingsModalEl.classList.contains('active')) {
+    if (typeof closeSettings === 'function') closeSettings();
+    return true;
+  }
+  const exModalEl = document.getElementById('exerciseModal');
+  if (exModalEl && exModalEl.open) {
+    if (typeof closeExerciseModal === 'function') closeExerciseModal();
+    return true;
+  }
+  const obModal = document.getElementById('onboarding-modal');
+  if (obModal && obModal.open) {
+    saveProfile({ skipped: true });
+    obModal.close();
+    return true;
+  }
+  return false;
+};
+
 const STORE = {
   layout: 'rebyld_layout_sequence_v2',
   layoutLegacy: 'das_layout_sequence_v2',
@@ -148,7 +192,8 @@ window.addEventListener('scroll', () => {
   const winScroll = document.documentElement.scrollTop || document.body.scrollTop;
   const height = document.documentElement.scrollHeight - document.documentElement.clientHeight;
   const scrolled = height > 0 ? (winScroll / height) * 100 : 0;
-  document.getElementById('scrollProgress').style.width = scrolled + '%';
+  const progressEl = document.getElementById('scrollProgress');
+  if (progressEl) progressEl.style.width = scrolled + '%';
 }, { passive: true });
 
 // ================================================================
@@ -158,12 +203,15 @@ const scorebar = document.getElementById('scorebar');
 let lastY = window.scrollY;
 window.addEventListener('scroll', () => {
   const y = window.scrollY;
-  if (y > lastY && y > 140) { scorebar.classList.add('hide'); } else { scorebar.classList.remove('hide'); }
+  if (scorebar) {
+    if (y > lastY && y > 140) { scorebar.classList.add('hide'); } else { scorebar.classList.remove('hide'); }
+  }
   lastY = y;
-  document.getElementById('totop').classList.toggle('show', y > 700);
+  const toTopEl = document.getElementById('totop');
+  if (toTopEl) toTopEl.classList.toggle('show', y > 700);
 }, { passive: true });
 
-document.getElementById('totop').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+document.getElementById('totop')?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
 
 // ================================================================
 // SETTINGS LAYOUT CONTROLLER
@@ -173,12 +221,12 @@ const settingsTrigger = document.getElementById('settingsTrigger');
 const settingsClose = document.getElementById('settingsClose');
 const settingsModalBackdrop = document.getElementById('settingsModalBackdrop');
 
-function openSettings() { settingsModal.classList.add('active'); }
-function closeSettings() { settingsModal.classList.remove('active'); }
+function openSettings() { if (settingsModal) settingsModal.classList.add('active'); }
+function closeSettings() { if (settingsModal) settingsModal.classList.remove('active'); }
 
-settingsTrigger.addEventListener('click', openSettings);
-settingsClose.addEventListener('click', closeSettings);
-settingsModalBackdrop.addEventListener('click', closeSettings);
+settingsTrigger?.addEventListener('click', openSettings);
+settingsClose?.addEventListener('click', closeSettings);
+settingsModalBackdrop?.addEventListener('click', closeSettings);
 
 // ================================================================
 // LAYOUT DRAG-SORTING ENGINE (localStorage — persists)
@@ -188,19 +236,21 @@ const mainLayoutWrapper = document.getElementById('mainLayoutWrapper');
 let dragElement = null;
 let pressTimer = null;
 
-sortableList.addEventListener('pointerdown', (e) => {
-  const item = e.target.closest('.settings-toggle-item');
-  if (!item || e.target.closest('.switch-control')) return;
+if (sortableList) {
+  sortableList.addEventListener('pointerdown', (e) => {
+    const item = e.target.closest('.settings-toggle-item');
+    if (!item || e.target.closest('.switch-control')) return;
 
-  pressTimer = setTimeout(() => {
-    dragElement = item;
-    dragElement.classList.add('dragging');
-    if (navigator.vibrate) navigator.vibrate(40);
-  }, 200);
-});
+    pressTimer = setTimeout(() => {
+      dragElement = item;
+      dragElement.classList.add('dragging');
+      triggerHaptic(40);
+    }, 200);
+  });
+}
 
 window.addEventListener('pointermove', (e) => {
-  if (!dragElement) return;
+  if (!dragElement || !sortableList) return;
   e.preventDefault();
 
   const siblings = [...sortableList.querySelectorAll('.settings-toggle-item:not(.dragging)')];
@@ -225,6 +275,7 @@ window.addEventListener('pointerup', stopDragging);
 window.addEventListener('pointercancel', stopDragging);
 
 function synchronizePageLayout() {
+  if (!sortableList || !mainLayoutWrapper) return;
   const currentOrder = [...sortableList.querySelectorAll('.settings-toggle-item')].map(item => item.dataset.target);
   currentOrder.forEach(id => {
     const targetSection = document.getElementById(id);
@@ -513,19 +564,20 @@ function updateWaterUI() {
   waterFill.style.height = pct + '%';
 }
 
-document.getElementById('btnWaterAdd250').addEventListener('click', () => {
+document.getElementById('btnWaterAdd250')?.addEventListener('click', () => {
   customWater += 250;
   ssSet(STORE.waterCustom, String(customWater));
   updateWaterUI();
 });
 
-document.getElementById('btnWaterAdd500').addEventListener('click', () => {
+document.getElementById('btnWaterAdd500')?.addEventListener('click', () => {
   customWater += 500;
   ssSet(STORE.waterCustom, String(customWater));
   updateWaterUI();
 });
 
-document.getElementById('btnWaterCustomLog').addEventListener('click', () => {
+document.getElementById('btnWaterCustomLog')?.addEventListener('click', () => {
+  if (!inputWaterCustom) return;
   const val = parseInt(inputWaterCustom.value, 10);
   if (val && val > 0 && val <= 3000) {
     customWater += val;
@@ -535,7 +587,7 @@ document.getElementById('btnWaterCustomLog').addEventListener('click', () => {
   }
 });
 
-document.getElementById('btnWaterReset').addEventListener('click', () => {
+document.getElementById('btnWaterReset')?.addEventListener('click', () => {
   customWater = 0;
   checkedSlots = [];
   ssSet(STORE.waterCustom, '0');
@@ -549,16 +601,20 @@ updateWaterUI();
 // ================================================================
 // SLEEP ARC DRAW
 // ================================================================
-const sleepObserver = new IntersectionObserver((entries) => {
-  entries.forEach(e => {
-    if (e.isIntersecting) {
-      document.getElementById('sleepArc').style.transition = 'stroke-dashoffset 1.2s ease-out';
-      document.getElementById('sleepArc').style.strokeDashoffset = '0';
-      sleepObserver.unobserve(e.target);
-    }
-  });
-}, { threshold: 0.1 });
-sleepObserver.observe(document.querySelector('.sleep-card'));
+const sleepArcEl = document.getElementById('sleepArc');
+const sleepCardEl = document.querySelector('.sleep-card');
+if (sleepArcEl && sleepCardEl) {
+  const sleepObserver = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        sleepArcEl.style.transition = 'stroke-dashoffset 1.2s ease-out';
+        sleepArcEl.style.strokeDashoffset = '0';
+        sleepObserver.unobserve(e.target);
+      }
+    });
+  }, { threshold: 0.1 });
+  sleepObserver.observe(sleepCardEl);
+}
 
 // ================================================================
 // DIAGNOSTICS ACCORDION
@@ -872,10 +928,10 @@ document.addEventListener('click', (e) => {
   }
 });
 
-modalCloseBtn.addEventListener('click', closeExerciseModal);
+modalCloseBtn?.addEventListener('click', closeExerciseModal);
 
 // Light-Dismiss Fallback for Browsers without closedBy
-if (!('closedBy' in HTMLDialogElement.prototype)) {
+if (exerciseModal && !('closedBy' in HTMLDialogElement.prototype)) {
   exerciseModal.addEventListener('click', (event) => {
     if (event.target !== exerciseModal) return;
     const rect = exerciseModal.getBoundingClientRect();
@@ -890,10 +946,10 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
 }
 
 // Mark Set Complete Handler
-btnMarkComplete.addEventListener('click', () => {
+btnMarkComplete?.addEventListener('click', () => {
   if (currentModalExId && completedExercises.has(currentModalExId)) return;
   
-  if (navigator.vibrate) navigator.vibrate([40, 30, 40]);
+  triggerHaptic([40, 30, 40]);
   
   if (currentModalExId) {
     markExerciseComplete(currentModalExId);
@@ -977,9 +1033,37 @@ loadUserTargets();
 // ================================================================
 // LLM ADAPTIVE PLAN ENGINE
 // ================================================================
-const BACKEND_URL = (typeof window !== 'undefined' && window.__REBYLD_BACKEND_URL__)
-  ? window.__REBYLD_BACKEND_URL__
-  : 'http://localhost:3001';
+function resolveBackendUrl() {
+  if (typeof window !== 'undefined') {
+    if (window.__REBYLD_BACKEND_URL__) {
+      return window.__REBYLD_BACKEND_URL__;
+    }
+    try {
+      const stored = localStorage.getItem('rebyld_backend_url');
+      if (stored) return stored;
+    } catch (_) {}
+
+    if (window.AndroidBridge && typeof window.AndroidBridge.getBackendUrl === 'function') {
+      try {
+        const bridgeUrl = window.AndroidBridge.getBackendUrl();
+        if (bridgeUrl) return bridgeUrl;
+      } catch (_) {}
+    }
+
+    if (typeof window.location !== 'undefined') {
+      const host = window.location.hostname || '';
+      if (host === '10.0.2.2' || host === 'appassets.androidplatform.net') {
+        return 'http://10.0.2.2:3001';
+      }
+      if (host === '127.0.0.1') {
+        return 'http://127.0.0.1:3001';
+      }
+    }
+  }
+  return 'http://localhost:3001';
+}
+
+const BACKEND_URL = resolveBackendUrl();
 
 let _llmDebounceTimer = null;
 
@@ -991,11 +1075,16 @@ function requestAdaptation(changedField) {
   clearTimeout(_llmDebounceTimer);
   _llmDebounceTimer = setTimeout(async () => {
     const profile = loadProfile();
+    const parseNum = (val, isFloat) => {
+      if (!val) return null;
+      const num = isFloat ? parseFloat(val) : parseInt(val, 10);
+      return Number.isNaN(num) ? null : num;
+    };
     const metrics = {
-      weight: parseFloat(cfgTargetWeight?.value) || null,
-      targetKcal: parseInt(cfgTargetKcal?.value) || null,
-      targetProtein: parseInt(cfgTargetProtein?.value) || null,
-      targetWater: parseFloat(cfgTargetWater?.value) || null,
+      weight: parseNum(cfgTargetWeight?.value, true),
+      targetKcal: parseNum(cfgTargetKcal?.value, false),
+      targetProtein: parseNum(cfgTargetProtein?.value, false),
+      targetWater: parseNum(cfgTargetWater?.value, true),
     };
 
     showAdaptationStatus('loading');

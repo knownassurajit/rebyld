@@ -32,7 +32,8 @@ router.post('/', async (req, res) => {
   // Validate metrics are numbers
   const numericFields = ['weight', 'targetKcal', 'targetProtein', 'targetWater'];
   for (const field of numericFields) {
-    if (metrics[field] !== undefined && typeof metrics[field] !== 'number') {
+    const val = metrics[field];
+    if (val !== undefined && val !== null && (typeof val !== 'number' || Number.isNaN(val))) {
       return res.status(400).json({ error: `metrics.${field} must be a number` });
     }
   }

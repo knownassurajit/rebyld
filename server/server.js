@@ -31,6 +31,12 @@ app.use(cors({
       FRONTEND_URL,
       'http://localhost:8080',
       'http://127.0.0.1:8080',
+      'http://localhost:3001',
+      'http://127.0.0.1:3001',
+      'http://10.0.2.2:8080',
+      'http://10.0.2.2:3001',
+      'https://appassets.androidplatform.net',
+      'capacitor://localhost',
     ];
     if (!origin || allowed.includes(origin)) {
       callback(null, true);
@@ -56,9 +62,11 @@ app.use((err, _req, res, _next) => {
 });
 
 // ── Start ─────────────────────────────────────────────────────────────────────
-app.listen(PORT, () => {
-  console.log(`[rebyld-server] Listening on http://localhost:${PORT}`);
-  console.log(`[rebyld-server] LLM: ${process.env.LIGHTWEIGHT_LLM_URL || 'http://localhost:8000'}`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`[rebyld-server] Listening on http://localhost:${PORT}`);
+    console.log(`[rebyld-server] LLM: ${process.env.LIGHTWEIGHT_LLM_URL || 'http://localhost:8000'}`);
+  });
+}
 
 module.exports = app;

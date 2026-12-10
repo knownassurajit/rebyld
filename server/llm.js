@@ -5,7 +5,9 @@
  * Calls the /v1/chat/completions endpoint of a LightweightLLM instance.
  */
 
-const fetch = (...args) => import('node-fetch').then(({ default: f }) => f(...args));
+const fetchFn = typeof fetch === 'function'
+  ? fetch
+  : (...args) => import('node-fetch').then(({ default: f }) => f(...args));
 
 const LLM_URL = process.env.LIGHTWEIGHT_LLM_URL || 'http://localhost:8000';
 const MODEL   = process.env.LIGHTWEIGHT_LLM_MODEL || 'mistral-7b-instruct';
@@ -81,8 +83,9 @@ Based on this change, provide adapted recommendations. Respond ONLY with this JS
  * @param {object} requestData - { profile, metrics, changedField }
  * @returns {Promise<object>} - parsed JSON recommendations
  */
-async function getAdaptation(requestData) {
-  const response = await fetch(`${LLM_URL}/v1/chat/completions`, {
+async function getAdaptation(requestData, fetchOverride) {
+  const caller = fetchOverride || fetchFn;
+  const response = await caller(`${LLM_URL}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -110,4 +113,4 @@ async function getAdaptation(requestData) {
   return JSON.parse(content);
 }
 
-module.exports = { getAdaptation };
+module.exports = { getAdaptation, buildSystemPrompt, buildUserPrompt };

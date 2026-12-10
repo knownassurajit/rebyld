@@ -23,6 +23,8 @@ if [ -f server/package.json ]; then
   echo "==> Server dry-run"
   (cd server && npm ci --omit=dev >/dev/null 2>&1 || npm install --omit=dev >/dev/null)
   node server/server.js --dry-run
+  echo "==> Server unit tests"
+  npm test --prefix server
 fi
 
 echo "==> Lighthouse (PWA / Best Practices / Accessibility)"
@@ -34,9 +36,17 @@ sleep 2
 npx --yes lighthouse@11.7.1 \
   http://127.0.0.1:8080 \
   --chrome-flags="--headless --no-sandbox --disable-gpu" \
+  --no-enable-error-reporting \
   --only-categories=pwa,best-practices,accessibility \
   --output html --output json \
   --output-path lighthouse-report \
   --quiet || echo "Lighthouse completed with warnings"
+
+if [ -f lighthouse-report.report.html ]; then
+  cp lighthouse-report.report.html lighthouse-report.html
+fi
+if [ -f lighthouse-report.report.json ]; then
+  cp lighthouse-report.report.json lighthouse-report.json
+fi
 
 echo "==> Checks complete"

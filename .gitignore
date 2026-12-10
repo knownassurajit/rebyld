@@ -24,11 +24,20 @@ build/
 server/.env
 
 # Lighthouse report artifacts
-lighthouse-report.html
-lighthouse-report.json
+lighthouse-report*.html
+lighthouse-report*.json
 ci-summary.md
 
 # ECC / Cursor local logs
 .cursor/*.log
 .cursor/ecc-install-state.json
 .ecc/
+
+# Android build artifacts
+.gradle/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/

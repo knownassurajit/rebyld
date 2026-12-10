@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "dry-run": "node server.js --dry-run"
+    "dry-run": "node server.js --dry-run",
+    "test": "node --test test/**/*.test.js"
   },
   "engines": {
     "node": ">=20.0.0"

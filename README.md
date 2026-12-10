@@ -57,14 +57,20 @@ rebyld/
 ├── .htmlhintrc                HTMLHint rules used in CI
 ├── .env.example               Backend env template (LLM URL, model, CORS origin)
 ├── icons/                     App icons (192 / 512)
+├── android/                   Native Android Studio project (WebViewAssetLoader shell)
+│   ├── app/                   App module (MainActivity, asset sync, layout, tests)
+│   ├── gradle/                Gradle configuration & version catalog
+│   ├── gradlew                Gradle build wrapper script
+│   └── README.md              Android Studio setup & testing instructions
 ├── server/
-│   ├── package.json           Express backend dependencies
+│   ├── package.json           Express backend dependencies & test scripts
 │   ├── server.js              HTTP server, CORS, /health, /api/adapt
 │   ├── llm.js                 LightweightLLM chat-completions client
-│   └── routes/adapt.js        Metric-change adaptation endpoint
+│   ├── routes/adapt.js        Metric-change adaptation endpoint
+│   └── test/server.test.js    Unit & integration test suite (Node test runner)
 └── .github/
     ├── workflows/ci-cd.yml    Test, dependency-review, PR summary, GitHub Pages deploy
-    └── scripts/run-checks.sh  HTMLHint, syntax, manifest, server dry-run, Lighthouse
+    └── scripts/run-checks.sh  HTMLHint, syntax, manifest, server tests, Lighthouse
 ```
 
 > There are no additional project documentation files in the current repository. This README is the source of truth for the application’s behavior and setup.
@@ -121,6 +127,29 @@ Then open:
 ```text
 http://localhost:8080
 ```
+
+---
+
+## Testing & running with Android Studio
+
+The repository includes a ready-to-use Android project in the `android/` directory:
+
+1. Open **Android Studio** and choose **Open**, selecting the `android/` directory.
+2. Select an emulator (e.g. `Google_Pixel_8a_Virtual`) or physical device.
+3. Click **Run** (or `Control + R`).
+4. Web assets (`index.html`, `style.css`, `app.js`, `manifest.webmanifest`, `icons/`) automatically synchronize on build via Gradle (`syncWebAssets`).
+5. Run Android unit tests from terminal or within Android Studio:
+   ```bash
+   cd android && ./gradlew testDebugUnitTest
+   ```
+6. Build debug APK:
+   ```bash
+   cd android && ./gradlew assembleDebug
+   ```
+
+To test with the local Node.js adaptation backend:
+- Start the server on your host machine: `cd server && npm start`
+- The Android app automatically connects to `http://10.0.2.2:3001` (host loopback) when running in an emulator.
 
 ---
 

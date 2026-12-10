@@ -3,15 +3,15 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <!-- Content Security Policy: restrict sources; allow localhost for dev backend -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Content Security Policy: restrict sources; allow localhost and Android emulator host for dev backend -->
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self';
              script-src 'self' 'unsafe-inline';
              style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
              font-src 'self' https://fonts.gstatic.com;
              img-src 'self' data: https:;
-             connect-src 'self' http://localhost:3001 https://your-backend.fly.dev;
+             connect-src 'self' http://localhost:3001 http://127.0.0.1:3001 http://10.0.2.2:3001 https://appassets.androidplatform.net https://your-backend.fly.dev;
              worker-src 'self';
              manifest-src 'self';">
   <title>rebyld.</title>
@@ -121,7 +121,7 @@
 
       <div class="settings-input-group">
         <h4>Profile</h4>
-        <button type="button" id="editProfileBtn" class="btn-edit-profile" onclick="document.getElementById('onboarding-modal').showModal()">Edit Profile</button>
+        <button type="button" id="editProfileBtn" class="btn-edit-profile">Edit Profile</button>
       </div>
 
       <div class="settings-input-group">
