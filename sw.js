@@ -1,7 +1,7 @@
 /* rebyld. — offline-first service worker */
 'use strict';
 
-const CACHE_NAME = 'rebyld-shell-v1';
+const CACHE_NAME = 'rebyld-shell-v6';
 const PRECACHE = [
   './',
   './index.html',
