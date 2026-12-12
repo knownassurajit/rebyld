@@ -1,7 +1,14 @@
 /* rebyld. — offline-first service worker */
 'use strict';
 
-const CACHE_NAME = 'rebyld-shell-v6';
+const CACHE_NAME = 'rebyld-shell-v7';
+const SHELL_PATHS = new Set([
+  '/',
+  '/index.html',
+  '/style.css',
+  '/app.js',
+  '/manifest.webmanifest'
+]);
 const PRECACHE = [
   './',
   './index.html',
@@ -11,6 +18,15 @@ const PRECACHE = [
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];
+
+function isCoreShellRequest(req, url) {
+  if (req.mode === 'navigate') return true;
+  const scopePath = new URL(self.registration.scope).pathname.replace(/\/$/, '');
+  const relPath = url.pathname.startsWith(scopePath)
+    ? (url.pathname.slice(scopePath.length) || '/')
+    : url.pathname;
+  return SHELL_PATHS.has(relPath);
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -33,21 +49,24 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation: network-first, offline to cached shell
-  if (req.mode === 'navigate') {
+  // Core shell documents & navigation: network-first with cache fallback
+  if (isCoreShellRequest(req, url)) {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy));
+          if (res && res.status === 200 && res.type !== 'opaque') {
+            const copy = res.clone();
+            const cacheKey = req.mode === 'navigate' ? './index.html' : req;
+            caches.open(CACHE_NAME).then((c) => c.put(cacheKey, copy));
+          }
           return res;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() => caches.match(req).then((hit) => hit || (req.mode === 'navigate' ? caches.match('./index.html') : undefined)))
     );
     return;
   }
 
-  // Static assets: cache-first
+  // Other static assets (icons, media): cache-first
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;

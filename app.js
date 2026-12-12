@@ -1,10 +1,10 @@
 /* ================================================================
    rebyld. — Application Logic
-   12-Week Bodyweight & Dumbbell Performance System
+   1,450 kcal Fat-Loss & 12/12 Fasting Performance System
    
    Storage Model:
-   - localStorage  → settings, configs (persist across reloads)
-   - sessionStorage → workout progress, water tracking (reset on reload)
+   - localStorage  → profile, targets, habits, workout logs, completion,
+                     circuit config, water tracking (persists across reloads)
    ================================================================ */
 
 'use strict';
@@ -44,6 +44,7 @@ const STORE = {
   layoutLegacy: 'das_layout_sequence_v2',
   hide: (id) => `rebyld_hide_v2_${id}`,
   hideLegacy: (id) => `das_hide_v2_${id}`,
+  water: 'rebyld_water_v1',
   waterCustom: 'rebyld_custom_water_v2',
   waterCustomLegacy: 'das_custom_water_v2',
   waterSlots: 'rebyld_checked_slots_v2',
@@ -54,6 +55,8 @@ const STORE = {
   intensityLegacy: 'das_intensity_level',
   completed: 'rebyld_completed_exercises',
   completedLegacy: 'das_completed_exercises',
+  workoutCompleted: 'rebyld_workout_completed_v1',
+  circuitConfig: 'rebyld_circuit_config_v1',
   targets: 'rebyld_user_targets',
   targetsLegacy: 'das_user_targets',
   nutritionPlan: 'rebyld_nutrition_plan',
@@ -176,8 +179,12 @@ function announceA11y(msg) {
 // USER PROFILE (onboarding data — localStorage)
 // ================================================================
 function loadProfile() {
-  try { return JSON.parse(localStorage.getItem(STORE.profile)) || null; }
-  catch { return null; }
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORE.profile));
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 function saveProfile(data) {
@@ -187,7 +194,7 @@ function saveProfile(data) {
 function applyProfileToUI(profile) {
   const nameEl = document.querySelector('.hero-name');
   if (nameEl) {
-    if (profile && !profile.skipped && profile.name && profile.name.trim()) {
+    if (profile && !profile.skipped && typeof profile.name === 'string' && profile.name.trim()) {
       const parts = profile.name.trim().toUpperCase().split(/\s+/);
       nameEl.textContent = '';
       if (parts.length > 1) {
@@ -557,6 +564,34 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+function revealActiveContainers(root) {
+  if (!root) return;
+  if (root.classList && root.classList.contains('reveal')) {
+    root.classList.add('in');
+  }
+  root.querySelectorAll('.reveal').forEach((el) => el.classList.add('in'));
+}
+
+function scrollTabIntoViewHorizontally(scroller, tab, allowVertical = false) {
+  if (!scroller || !tab) return;
+  const sRect = scroller.getBoundingClientRect();
+  const tRect = tab.getBoundingClientRect();
+  if (sRect.width > 0 && tRect.width > 0) {
+    if (tRect.left < sRect.left) {
+      scroller.scrollLeft -= (sRect.left - tRect.left) + 8;
+    } else if (tRect.right > sRect.right) {
+      scroller.scrollLeft += (tRect.right - sRect.right) + 8;
+    }
+  }
+  if (allowVertical && typeof tab.scrollIntoView === 'function') {
+    try {
+      tab.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+    } catch {
+      tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+}
+
 // ================================================================
 // SCROLL REVEAL ANIMATIONS
 // ================================================================
@@ -566,8 +601,24 @@ if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
 } else {
   const rIo = new IntersectionObserver((entries) => {
     entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); rIo.unobserve(e.target); } });
-  }, { threshold: 0.05 });
+  }, { threshold: 0.02 });
   revealEls.forEach(el => rIo.observe(el));
+
+  // Safety pass so visible panels/sections are never stuck at opacity: 0
+  const ensureVisibleReveals = () => {
+    document.querySelectorAll('section.block:not(.section-hidden) .reveal:not(.in)').forEach(el => {
+      const hiddenParent = el.closest('.plan-group:not(.active), .day-panel:not(.active), .workout-panel:not(.active)');
+      if (hiddenParent) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.height > 0 && rect.top < window.innerHeight + 120 && rect.bottom > -120) {
+        el.classList.add('in');
+        rIo.unobserve(el);
+      }
+    });
+  };
+  window.addEventListener('scroll', ensureVisibleReveals, { passive: true });
+  window.addEventListener('hashchange', ensureVisibleReveals);
+  requestAnimationFrame(ensureVisibleReveals);
 }
 
 // ================================================================
@@ -615,8 +666,12 @@ function setNutritionPlan(plan) {
     const day = activeA?.dataset.day || 'weekday';
     document.querySelectorAll('#planAGroup .day-panel').forEach(p => p.classList.remove('active'));
     const panel = document.getElementById('panel-' + day);
-    if (panel) panel.classList.add('active');
+    if (panel) {
+      panel.classList.add('active');
+      revealActiveContainers(panel);
+    }
   }
+  revealActiveContainers(document.querySelector(`.plan-group.active`));
 }
 
 function setPlanCDay(day) {
@@ -629,7 +684,10 @@ function setPlanCDay(day) {
   }
   document.querySelectorAll('#planCGroup .day-panel').forEach(p => p.classList.remove('active'));
   const panel = document.getElementById('panel-c-' + valid);
-  if (panel) panel.classList.add('active');
+  if (panel) {
+    panel.classList.add('active');
+    revealActiveContainers(panel);
+  }
 }
 
 function setPlanBDay(day) {
@@ -643,7 +701,10 @@ function setPlanBDay(day) {
   }
   document.querySelectorAll('#planBGroup .day-panel').forEach(p => p.classList.remove('active'));
   const panel = document.getElementById('panel-b-' + day);
-  if (panel) panel.classList.add('active');
+  if (panel) {
+    panel.classList.add('active');
+    revealActiveContainers(panel);
+  }
 }
 
 if (planToggle) {
@@ -670,7 +731,10 @@ document.querySelectorAll('#dietToggle .dt-btn').forEach(btn => {
     btn.classList.add('active');
     document.querySelectorAll('#planAGroup .day-panel').forEach(p => p.classList.remove('active'));
     const panel = document.getElementById('panel-' + btn.dataset.day);
-    if (panel) panel.classList.add('active');
+    if (panel) {
+      panel.classList.add('active');
+      revealActiveContainers(panel);
+    }
 
     if (btn.dataset.day === 'weekend') {
       dietToggle.classList.add('weekend-active');
@@ -686,7 +750,8 @@ setNutritionPlan(localStorage.getItem(STORE.nutritionPlan) || 'c');
 // WORKOUT DAY TABS (Accessible Tablist with Arrow Keyboard Navigation)
 // ================================================================
 const workoutDayTabs = [...document.querySelectorAll('.day-tab')];
-function activateWorkoutDayTab(tab, shouldFocus = false) {
+const workoutDayTabsScroller = document.getElementById('dayTabs');
+function activateWorkoutDayTab(tab, shouldFocus = false, userTriggered = true) {
   workoutDayTabs.forEach(t => {
     const selected = t === tab;
     t.classList.toggle('active', selected);
@@ -695,14 +760,27 @@ function activateWorkoutDayTab(tab, shouldFocus = false) {
   });
   document.querySelectorAll('.workout-panel').forEach(p => p.classList.remove('active'));
   const panel = document.getElementById(tab.dataset.target);
-  if (panel) panel.classList.add('active');
-  tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (panel) {
+    panel.classList.add('active');
+    revealActiveContainers(panel);
+  }
+  document.querySelectorAll('.btn-workout-reset').forEach(btn => {
+    if (panel && btn.dataset.panelId === panel.id) {
+      btn.id = 'btnWorkoutResetDay';
+    } else if (btn.id === 'btnWorkoutResetDay') {
+      btn.removeAttribute('id');
+    }
+  });
+  scrollTabIntoViewHorizontally(workoutDayTabsScroller, tab, userTriggered);
+  if (typeof window.__applyWorkoutFilter === 'function') {
+    window.__applyWorkoutFilter();
+  }
   if (shouldFocus) tab.focus();
 }
 
 workoutDayTabs.forEach((tab, idx) => {
   tab.tabIndex = tab.classList.contains('active') ? 0 : -1;
-  tab.addEventListener('click', () => activateWorkoutDayTab(tab));
+  tab.addEventListener('click', () => activateWorkoutDayTab(tab, false, true));
   tab.addEventListener('keydown', (e) => {
     let nextIdx = null;
     if (e.key === 'ArrowRight') nextIdx = (idx + 1) % workoutDayTabs.length;
@@ -711,20 +789,18 @@ workoutDayTabs.forEach((tab, idx) => {
     else if (e.key === 'End') nextIdx = workoutDayTabs.length - 1;
     if (nextIdx !== null) {
       e.preventDefault();
-      activateWorkoutDayTab(workoutDayTabs[nextIdx], true);
+      activateWorkoutDayTab(workoutDayTabs[nextIdx], true, true);
     }
   });
 });
 
-// ================================================================
-// MOBILE INTERACTIVE TABLE EXPANSION
-// ================================================================
-document.querySelectorAll('.ex-row').forEach(row => {
-  row.addEventListener('click', (e) => {
-    if (e.target.closest('button')) return;
-    if (window.innerWidth <= 760) row.classList.toggle('open');
-  });
-});
+// Initial tab horizontal alignment & active panel reveal without vertical scroll jump
+const initialActiveDayTab = workoutDayTabs.find(t => t.classList.contains('active')) || workoutDayTabs[0];
+if (initialActiveDayTab) {
+  scrollTabIntoViewHorizontally(workoutDayTabsScroller, initialActiveDayTab, false);
+  const initialPanel = document.getElementById(initialActiveDayTab.dataset.target);
+  if (initialPanel) revealActiveContainers(initialPanel);
+}
 
 // ================================================================
 // METRICS COUNT-UP MODULATOR
@@ -754,27 +830,144 @@ const macroObserver = new IntersectionObserver((entries) => {
 document.querySelectorAll('.macro-strip').forEach(m => macroObserver.observe(m));
 
 // ================================================================
-// FLUID TRACKING SYSTEM (sessionStorage — resets on reload)
+// FLUID TRACKING SYSTEM (localStorage per date — persists across reload)
 // ================================================================
 const waterFill = document.getElementById('waterFill');
 const waterLoggedVal = document.getElementById('waterLoggedVal');
+const waterTotalText = document.getElementById('waterTotalText');
 const waterItems = document.querySelectorAll('.water-slots .ws-item');
 const inputWaterCustom = document.getElementById('inputWaterCustom');
+const waterCustomError = document.getElementById('waterCustomError');
 
-let customWater = parseInt(ssGet(STORE.waterCustom, STORE.waterCustomLegacy) || '0', 10);
-let checkedSlots = JSON.parse(ssGet(STORE.waterSlots, STORE.waterSlotsLegacy) || '[]');
+window.__waterGoalMl = window.__waterGoalMl || 3500;
+
+function sanitizeWaterMapObj(raw) {
+  const out = Object.create(null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const dateKey of Object.keys(raw)) {
+    if (dateKey === '__proto__' || dateKey === 'constructor' || dateKey === 'prototype') continue;
+    if (!isValidISODate(dateKey)) continue;
+    const entry = raw[dateKey];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const rawCustom = Number(entry.customMl);
+    const customMl = Number.isFinite(rawCustom) ? Math.max(0, Math.min(20000, Math.round(rawCustom))) : 0;
+    const rawSlots = Array.isArray(entry.slots) ? entry.slots : [];
+    const slots = [...new Set(
+      rawSlots.map(n => Number(n)).filter(n => Number.isInteger(n) && n >= 0 && n < waterItems.length)
+    )].sort((a, b) => a - b);
+    Object.defineProperty(out, dateKey, {
+      value: { customMl, slots },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return out;
+}
+
+function loadWaterMap() {
+  const raw = localStorage.getItem(STORE.water);
+  if (raw !== null) {
+    try {
+      return sanitizeWaterMapObj(JSON.parse(raw));
+    } catch {
+      return Object.create(null);
+    }
+  }
+  // One-time migration from legacy sessionStorage keys
+  const migrated = Object.create(null);
+  let legacyCustom = 0;
+  let legacySlots = [];
+  try {
+    const cRaw = ssGet(STORE.waterCustom, STORE.waterCustomLegacy);
+    const parsedC = parseInt(cRaw || '0', 10);
+    if (Number.isFinite(parsedC) && parsedC > 0) {
+      legacyCustom = Math.min(20000, parsedC);
+    }
+    const sRaw = ssGet(STORE.waterSlots, STORE.waterSlotsLegacy);
+    const parsedS = sRaw ? JSON.parse(sRaw) : [];
+    if (Array.isArray(parsedS)) {
+      legacySlots = [...new Set(parsedS.filter(n => Number.isInteger(n) && n >= 0 && n < waterItems.length))];
+    }
+  } catch {
+    legacyCustom = 0;
+    legacySlots = [];
+  }
+  if (legacyCustom > 0 || legacySlots.length > 0) {
+    const today = getTodayISO();
+    Object.defineProperty(migrated, today, {
+      value: { customMl: legacyCustom, slots: legacySlots },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  localStorage.setItem(STORE.water, JSON.stringify(migrated));
+  return migrated;
+}
+
+let waterMap = loadWaterMap();
+
+function saveWaterMap() {
+  localStorage.setItem(STORE.water, JSON.stringify(waterMap));
+}
+
+function getWaterEntryForDate(dateISO) {
+  const entry = waterMap && Object.hasOwn(waterMap, dateISO) ? waterMap[dateISO] : null;
+  if (!entry) return { customMl: 0, slots: [] };
+  return {
+    customMl: Number.isFinite(entry.customMl) ? entry.customMl : 0,
+    slots: Array.isArray(entry.slots) ? [...entry.slots] : [],
+  };
+}
+
+let customWater = 0;
+let checkedSlots = [];
+
+function syncWaterSlotButtons() {
+  waterItems.forEach((item, index) => {
+    const isChecked = checkedSlots.includes(index);
+    item.classList.toggle('checked', isChecked);
+    item.setAttribute('aria-pressed', String(isChecked));
+  });
+}
+
+function loadWaterForToday() {
+  const today = getTodayISO();
+  const entry = getWaterEntryForDate(today);
+  customWater = entry.customMl;
+  checkedSlots = entry.slots;
+  syncWaterSlotButtons();
+  updateWaterUI();
+}
+
+function persistTodayWater() {
+  const today = getTodayISO();
+  Object.defineProperty(waterMap, today, {
+    value: {
+      customMl: Math.max(0, Math.min(20000, Math.round(customWater))),
+      slots: [...checkedSlots],
+    },
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+  saveWaterMap();
+  ssSet(STORE.waterCustom, String(customWater));
+  ssSet(STORE.waterSlots, JSON.stringify(checkedSlots));
+}
 
 waterItems.forEach((item, index) => {
-  if (checkedSlots.includes(index)) item.classList.add('checked');
-
   item.addEventListener('click', () => {
-    item.classList.toggle('checked');
+    const nextChecked = !item.classList.contains('checked');
+    item.classList.toggle('checked', nextChecked);
+    item.setAttribute('aria-pressed', String(nextChecked));
     const activeChecks = [];
     waterItems.forEach((it, idx) => {
       if (it.classList.contains('checked')) activeChecks.push(idx);
     });
     checkedSlots = activeChecks;
-    ssSet(STORE.waterSlots, JSON.stringify(checkedSlots));
+    persistTodayWater();
     updateWaterUI();
   });
 });
@@ -788,45 +981,93 @@ function updateWaterUI() {
   });
 
   const liters = (total / 1000).toFixed(2) + 'L';
-  waterLoggedVal.textContent = liters;
+  if (waterLoggedVal) waterLoggedVal.textContent = liters;
 
-  const goal = window.__waterGoalMl || 4000;
+  const goal = window.__waterGoalMl || 3500;
+  if (waterTotalText) {
+    const subSpan = waterTotalText.querySelector('span');
+    if (subSpan) {
+      const goalLiters = (goal / 1000).toFixed(1);
+      subSpan.textContent = `logged today · ${goalLiters}L target`;
+    }
+  }
   const pct = Math.min((total / goal) * 100, 100);
-  waterFill.style.height = pct + '%';
+  if (waterFill) waterFill.style.height = pct + '%';
 }
 
-document.getElementById('btnWaterAdd250').addEventListener('click', () => {
-  customWater += 250;
-  ssSet(STORE.waterCustom, String(customWater));
-  updateWaterUI();
-});
-
-document.getElementById('btnWaterAdd500').addEventListener('click', () => {
-  customWater += 500;
-  ssSet(STORE.waterCustom, String(customWater));
-  updateWaterUI();
-});
-
-document.getElementById('btnWaterCustomLog').addEventListener('click', () => {
-  const val = parseInt(inputWaterCustom.value, 10);
-  if (val && val > 0 && val <= 3000) {
-    customWater += val;
-    ssSet(STORE.waterCustom, String(customWater));
-    inputWaterCustom.value = '';
-    updateWaterUI();
+function setWaterCustomError(msg) {
+  if (waterCustomError) {
+    waterCustomError.textContent = msg || '';
+    waterCustomError.hidden = !msg;
   }
+  if (inputWaterCustom) {
+    inputWaterCustom.setAttribute('aria-invalid', msg ? 'true' : 'false');
+  }
+}
+
+document.getElementById('btnWaterAdd250')?.addEventListener('click', () => {
+  customWater += 250;
+  persistTodayWater();
+  updateWaterUI();
 });
 
-document.getElementById('btnWaterReset').addEventListener('click', () => {
+document.getElementById('btnWaterAdd500')?.addEventListener('click', () => {
+  customWater += 500;
+  persistTodayWater();
+  updateWaterUI();
+});
+
+if (inputWaterCustom) {
+  inputWaterCustom.addEventListener('input', () => {
+    const raw = inputWaterCustom.value.trim();
+    if (!raw) {
+      setWaterCustomError('');
+      return;
+    }
+    if (/^\d+$/.test(raw)) {
+      const val = parseInt(raw, 10);
+      if (val >= 1 && val <= 3000) {
+        setWaterCustomError('');
+      }
+    }
+  });
+}
+
+document.getElementById('btnWaterCustomLog')?.addEventListener('click', () => {
+  const raw = inputWaterCustom ? inputWaterCustom.value.trim() : '';
+  const val = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
+  if (!Number.isInteger(val) || val < 1 || val > 3000) {
+    setWaterCustomError('Enter a valid amount between 1 and 3000 ml.');
+    inputWaterCustom?.focus();
+    announceA11y('Enter a valid water amount between 1 and 3000 ml.');
+    return;
+  }
+  setWaterCustomError('');
+  customWater += val;
+  persistTodayWater();
+  inputWaterCustom.value = '';
+  updateWaterUI();
+  announceA11y(`Logged ${val} ml water.`);
+});
+
+document.getElementById('btnWaterReset')?.addEventListener('click', () => {
   customWater = 0;
   checkedSlots = [];
-  ssSet(STORE.waterCustom, '0');
-  ssSet(STORE.waterSlots, '[]');
-  waterItems.forEach(item => item.classList.remove('checked'));
+  setWaterCustomError('');
+  if (inputWaterCustom) inputWaterCustom.value = '';
+  persistTodayWater();
+  syncWaterSlotButtons();
   updateWaterUI();
+  announceA11y('Water log reset for today.');
 });
 
-updateWaterUI();
+window.__refreshWaterForToday = loadWaterForToday;
+window.__reloadWaterFromStorage = () => {
+  waterMap = loadWaterMap();
+  loadWaterForToday();
+};
+
+loadWaterForToday();
 
 // ================================================================
 // SLEEP ARC DRAW
@@ -878,6 +1119,10 @@ function setEquipmentMode(mode) {
       group.style.display = '';
     }
   });
+
+  if (typeof window.__applyWorkoutFilter === 'function') {
+    window.__applyWorkoutFilter();
+  }
 }
 
 equipButtons.forEach(btn => {
@@ -905,6 +1150,10 @@ function setIntensityLevel(level) {
   });
 
   const restSpan = document.getElementById('restTimerVal');
+  const burnAdvisory = document.getElementById('marathonBurnAdvisory');
+  if (burnAdvisory) {
+    burnAdvisory.hidden = (level !== 'burn');
+  }
   if (level === 'burn') {
     if (restSpan) restSpan.textContent = '30–45 seconds (High Intensity Burn)';
     document.querySelectorAll('.ex-sets').forEach(el => {
@@ -928,75 +1177,205 @@ intensityButtons.forEach(btn => {
 setIntensityLevel(currentIntensity);
 
 // ================================================================
-// EXERCISE COMPLETION TRACKING (sessionStorage — persists in session)
+// PER-DATE EXERCISE COMPLETION TRACKING (localStorage — persists)
 // ================================================================
-let completedExercises = new Set();
-
-function loadCompletedExercisesSet() {
-  try {
-    const raw = ssGet(STORE.completed, STORE.completedLegacy);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string') : []);
-  } catch {
-    return new Set();
+function sanitizeWorkoutCompletedMapObj(raw) {
+  const out = Object.create(null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const dateKey of Object.keys(raw)) {
+    if (dateKey === '__proto__' || dateKey === 'constructor' || dateKey === 'prototype') continue;
+    if (!isValidISODate(dateKey)) continue;
+    const arr = raw[dateKey];
+    if (!Array.isArray(arr)) continue;
+    const clean = [...new Set(arr.filter(id => typeof id === 'string' && id.length > 0 && id.length <= 120))];
+    if (clean.length > 0) {
+      Object.defineProperty(out, dateKey, {
+        value: clean,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
   }
+  return out;
 }
 
-completedExercises = loadCompletedExercisesSet();
+function mapLegacyCompletedArrayToDateMap(ids, logsObj = null) {
+  const out = Object.create(null);
+  const addIdForDate = (dateISO, exId) => {
+    if (!isValidISODate(dateISO) || !exId) return;
+    if (!Object.hasOwn(out, dateISO)) {
+      Object.defineProperty(out, dateISO, {
+        value: [],
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+    if (!out[dateISO].includes(exId)) {
+      out[dateISO].push(exId);
+    }
+  };
 
-function saveCompletionState() {
-  ssSet(STORE.completed, JSON.stringify([...completedExercises]));
+  if (Array.isArray(ids)) {
+    const today = getTodayISO();
+    ids.forEach((exId) => {
+      if (typeof exId !== 'string' || !exId) return;
+      const el = document.querySelector(`.workout-panel [data-ex-id="${CSS.escape(exId)}"]`);
+      const panel = el?.closest('.workout-panel');
+      const dateISO = panel ? getPanelDateISO(panel) : today;
+      addIdForDate(dateISO, exId);
+    });
+  }
+
+  if (logsObj && typeof logsObj === 'object') {
+    const dayToPanel = { mon: 'd1', tue: 'd2', wed: 'd3', thu: 'd4', fri: 'd5', sat: 'd6', sun: 'd7' };
+    for (const dateISO of Object.keys(logsObj)) {
+      if (!isValidISODate(dateISO)) continue;
+      const panelId = dayToPanel[getDayKey(dateISO)];
+      const panel = panelId ? document.getElementById(panelId) : null;
+      if (!panel) continue;
+      const dayLogs = logsObj[dateISO];
+      if (!dayLogs || typeof dayLogs !== 'object') continue;
+      for (const logKey of Object.keys(dayLogs)) {
+        const entry = dayLogs[logKey];
+        const sets = Array.isArray(entry?.sets) ? entry.sets : [];
+        const completed = Array.isArray(entry?.completed) ? entry.completed : sets.map(r => r > 0);
+        const completedCount = completed.filter(Boolean).length;
+        if (completedCount > 0) {
+          panel.querySelectorAll(`[data-log-key="${CSS.escape(logKey)}"], [data-ex-id="${CSS.escape(logKey)}"]`).forEach((el) => {
+            if (el.dataset.exId) addIdForDate(dateISO, el.dataset.exId);
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function loadWorkoutCompletedMap() {
+  const raw = localStorage.getItem(STORE.workoutCompleted);
+  if (raw !== null) {
+    try {
+      return sanitizeWorkoutCompletedMapObj(JSON.parse(raw));
+    } catch {
+      return Object.create(null);
+    }
+  }
+  // Deterministic one-time migration ONLY when rebyld_workout_completed_v1 is absent
+  let legacyIds = [];
+  try {
+    const legacyRaw = localStorage.getItem(STORE.completed)
+      ?? ssGet(STORE.completed, STORE.completedLegacy);
+    const parsed = legacyRaw ? JSON.parse(legacyRaw) : [];
+    if (Array.isArray(parsed)) legacyIds = parsed;
+  } catch {
+    legacyIds = [];
+  }
+  let initialLogs = null;
+  try {
+    const rawLogs = localStorage.getItem(STORE.workoutLogs);
+    initialLogs = rawLogs ? JSON.parse(rawLogs) : null;
+  } catch {
+    initialLogs = null;
+  }
+  const migrated = mapLegacyCompletedArrayToDateMap(legacyIds, initialLogs);
+  localStorage.setItem(STORE.workoutCompleted, JSON.stringify(migrated));
+  return migrated;
+}
+
+let workoutCompletedMap = loadWorkoutCompletedMap();
+
+function saveWorkoutCompletedMap() {
+  localStorage.setItem(STORE.workoutCompleted, JSON.stringify(workoutCompletedMap));
+}
+
+function getWorkoutCompletedSet(dateISO) {
+  if (!dateISO || !Object.hasOwn(workoutCompletedMap, dateISO)) return new Set();
+  return new Set(workoutCompletedMap[dateISO]);
+}
+
+function isExerciseCompleted(dateISO, exId) {
+  if (!dateISO || !exId || !Object.hasOwn(workoutCompletedMap, dateISO)) return false;
+  return workoutCompletedMap[dateISO].includes(exId);
+}
+
+function setExerciseCompletedForDate(dateISO, exId, isDone) {
+  if (!dateISO || !exId || !isValidISODate(dateISO)) return false;
+  const set = getWorkoutCompletedSet(dateISO);
+  const had = set.has(exId);
+  if (isDone) set.add(exId);
+  else set.delete(exId);
+  if (set.size > 0) {
+    Object.defineProperty(workoutCompletedMap, dateISO, {
+      value: [...set],
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  } else if (Object.hasOwn(workoutCompletedMap, dateISO)) {
+    delete workoutCompletedMap[dateISO];
+  }
+  saveWorkoutCompletedMap();
+  return had !== isDone;
 }
 
 function syncElementCompletionAttrs(el, isDone) {
   el.classList.toggle('completed', isDone);
+  const exTitle = el.dataset.exName || el.querySelector('.ex-name, .wu-t')?.textContent?.trim() || 'Exercise';
   el.querySelectorAll('.ex-complete-btn').forEach(btn => {
     btn.setAttribute('aria-pressed', String(isDone));
+    btn.setAttribute('aria-label', isDone ? `Mark ${exTitle} incomplete` : `Mark ${exTitle} complete`);
   });
 }
 
-function markExerciseComplete(exId, forceToggle = false) {
-  if (!exId) return;
-  if (forceToggle && completedExercises.has(exId)) {
-    completedExercises.delete(exId);
-    saveCompletionState();
-    document.querySelectorAll(`[data-ex-id="${exId}"]`).forEach(el => {
-      el.classList.remove('just-completed');
-      syncElementCompletionAttrs(el, false);
-    });
-    updateDayTabCompletion();
-    return;
-  }
-  completedExercises.add(exId);
-  saveCompletionState();
+function resolveDateISOForExElement(el, explicitDateISO = null) {
+  if (explicitDateISO && isValidISODate(explicitDateISO)) return explicitDateISO;
+  const panel = el?.closest('.workout-panel');
+  return panel ? getPanelDateISO(panel) : getTodayISO();
+}
 
-  // Find and update all matching rows
-  document.querySelectorAll(`[data-ex-id="${exId}"]`).forEach(el => {
-    syncElementCompletionAttrs(el, true);
-    el.classList.add('just-completed');
-    setTimeout(() => el.classList.remove('just-completed'), 600);
+function markExerciseComplete(exId, forceToggle = false, explicitDateISO = null) {
+  if (!exId) return false;
+  const matchingEls = [...document.querySelectorAll(`.workout-panel [data-ex-id="${CSS.escape(exId)}"]`)];
+  const dateISO = resolveDateISOForExElement(matchingEls[0], explicitDateISO);
+  const currentlyDone = isExerciseCompleted(dateISO, exId);
+  const nextDone = forceToggle ? !currentlyDone : true;
+
+  setExerciseCompletedForDate(dateISO, exId, nextDone);
+  if (typeof hideWorkoutUndoBar === 'function') hideWorkoutUndoBar();
+
+  matchingEls.forEach(el => {
+    el.classList.remove('just-completed');
+    syncElementCompletionAttrs(el, nextDone);
+    if (nextDone) {
+      el.classList.add('just-completed');
+      setTimeout(() => el.classList.remove('just-completed'), 600);
+    }
   });
 
   updateDayTabCompletion();
+  if (typeof applyWorkoutFilter === 'function') applyWorkoutFilter();
+  return nextDone;
 }
 
 function updateDayTabCompletion() {
   document.querySelectorAll('.workout-panel').forEach(panel => {
+    const dateISO = getPanelDateISO(panel);
+    const completedSet = getWorkoutCompletedSet(dateISO);
     const allExercises = panel.querySelectorAll('.ex-row[data-ex-id], .wu-item[data-ex-id]');
     const totalCount = allExercises.length;
     let completedCount = 0;
 
     allExercises.forEach(row => {
-      const isDone = completedExercises.has(row.dataset.exId);
+      const isDone = completedSet.has(row.dataset.exId);
       if (isDone) completedCount++;
       syncElementCompletionAttrs(row, isDone);
     });
 
-    // Update corresponding day tab
     const tabTarget = panel.id;
     const dayTab = document.querySelector(`.day-tab[data-target="${tabTarget}"]`);
     if (dayTab) {
-      // Update or create completion badge
       let badge = dayTab.querySelector('.completion-badge');
       if (!badge) {
         badge = document.createElement('div');
@@ -1021,19 +1400,96 @@ function updateDayTabCompletion() {
 }
 
 function reloadWorkoutCompletionFromStorage() {
-  completedExercises = loadCompletedExercisesSet();
-  document.querySelectorAll('.ex-row[data-ex-id], .wu-item[data-ex-id]').forEach(el => {
-    el.classList.remove('just-completed');
-    syncElementCompletionAttrs(el, completedExercises.has(el.dataset.exId));
+  workoutCompletedMap = loadWorkoutCompletedMap();
+  document.querySelectorAll('.workout-panel').forEach(panel => {
+    const dateISO = getPanelDateISO(panel);
+    const completedSet = getWorkoutCompletedSet(dateISO);
+    panel.querySelectorAll('.ex-row[data-ex-id], .wu-item[data-ex-id]').forEach(el => {
+      el.classList.remove('just-completed');
+      syncElementCompletionAttrs(el, completedSet.has(el.dataset.exId));
+    });
   });
   updateDayTabCompletion();
+  if (typeof applyWorkoutFilter === 'function') applyWorkoutFilter();
 }
 
 // ================================================================
-// PER-CALENDAR-DATE SET & REP LOGGING (localStorage — persists)
-// + DAILY VOLUME SUMMARY BAR (#d1–#d7)
+// CONFIGURABLE DAILY CIRCUIT & PER-CALENDAR-DATE SET/REP LOGGING
+// (localStorage — persists across reloads)
 // ================================================================
 const LOG_UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const CIRCUIT_KEYS = ['foundation_pullups', 'foundation_pushups', 'foundation_squats'];
+const CIRCUIT_META = {
+  foundation_pullups: {
+    key: 'foundation_pullups',
+    label: 'Pull-ups',
+    defaultSets: 3,
+    defaultReps: 5,
+    capMin: 10,
+    capMax: 15,
+    capText: 'Target cap: 10–15',
+  },
+  foundation_pushups: {
+    key: 'foundation_pushups',
+    label: 'Push-ups',
+    defaultSets: 4,
+    defaultReps: 10,
+    capMin: 40,
+    capMax: 50,
+    capText: 'Target cap: 40–50',
+  },
+  foundation_squats: {
+    key: 'foundation_squats',
+    label: 'Squats',
+    defaultSets: 3,
+    defaultReps: 20,
+    capMin: 50,
+    capMax: 60,
+    capText: 'Target cap: 50–60',
+  },
+};
+
+function clampInt(val, min, max, fallback) {
+  const n = Math.round(Number(val));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function sanitizeCircuitConfigObj(raw) {
+  const out = Object.create(null);
+  for (const key of CIRCUIT_KEYS) {
+    const meta = CIRCUIT_META[key];
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) && Object.hasOwn(raw, key) ? raw[key] : null;
+    const targetSets = src && Number.isFinite(Number(src.targetSets))
+      ? clampInt(src.targetSets, 1, 20, meta.defaultSets)
+      : meta.defaultSets;
+    const targetReps = src && Number.isFinite(Number(src.targetReps))
+      ? clampInt(src.targetReps, 1, 500, meta.defaultReps)
+      : meta.defaultReps;
+    Object.defineProperty(out, key, {
+      value: { targetSets, targetReps },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return out;
+}
+
+function loadCircuitConfig() {
+  try {
+    const raw = localStorage.getItem(STORE.circuitConfig);
+    return sanitizeCircuitConfigObj(raw ? JSON.parse(raw) : null);
+  } catch {
+    return sanitizeCircuitConfigObj(null);
+  }
+}
+
+let circuitConfig = loadCircuitConfig();
+
+function saveCircuitConfig() {
+  localStorage.setItem(STORE.circuitConfig, JSON.stringify(circuitConfig));
+}
 
 function sanitizeWorkoutLogsObj(raw) {
   const out = Object.create(null);
@@ -1047,13 +1503,36 @@ function sanitizeWorkoutLogsObj(raw) {
     for (const logKey of Object.keys(dayObj)) {
       if (LOG_UNSAFE_KEYS.has(logKey) || typeof logKey !== 'string' || logKey.length === 0 || logKey.length > 120) continue;
       const entry = dayObj[logKey];
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !Array.isArray(entry.sets)) continue;
-      const cleanSets = entry.sets
-        .filter(n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 500)
-        .slice(0, 100);
-      if (cleanSets.length > 0) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const isCircuit = CIRCUIT_KEYS.includes(logKey);
+      const maxLen = isCircuit ? 20 : 100;
+
+      const rawSets = Array.isArray(entry.sets) ? entry.sets : [];
+      const rawCompleted = Array.isArray(entry.completed) ? entry.completed : null;
+      const paired = [];
+      for (let i = 0; i < rawSets.length && paired.length < maxLen; i++) {
+        const n = rawSets[i];
+        if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 500) {
+          paired.push({
+            reps: n,
+            done: rawCompleted ? Boolean(rawCompleted[i]) : n > 0,
+          });
+        }
+      }
+      const cleanSets = paired.map(p => p.reps);
+
+      const hasTargetSets = typeof entry.targetSets === 'number' && Number.isInteger(entry.targetSets);
+      const hasTargetReps = typeof entry.targetReps === 'number' && Number.isInteger(entry.targetReps);
+      const targetSets = hasTargetSets ? clampInt(entry.targetSets, 1, 20, 3) : undefined;
+      const targetReps = hasTargetReps ? clampInt(entry.targetReps, 1, 500, 10) : undefined;
+
+      if (cleanSets.length > 0 || Number.isInteger(targetSets)) {
+        const cleanCompleted = paired.map(p => p.done);
+        const cleanEntry = { sets: cleanSets, completed: cleanCompleted };
+        if (Number.isInteger(targetSets)) cleanEntry.targetSets = targetSets;
+        if (Number.isInteger(targetReps)) cleanEntry.targetReps = targetReps;
         Object.defineProperty(cleanDay, logKey, {
-          value: { sets: cleanSets },
+          value: cleanEntry,
           enumerable: true,
           configurable: true,
           writable: true,
@@ -1097,6 +1576,10 @@ function getExerciseLogKey(elem) {
 
 function getExerciseDefaultReps(elem) {
   if (!elem) return 10;
+  const logKey = getExerciseLogKey(elem);
+  if (CIRCUIT_KEYS.includes(logKey) && circuitConfig[logKey]) {
+    return circuitConfig[logKey].targetReps;
+  }
   const explicit = parseInt(elem.dataset.defaultReps || '', 10);
   if (Number.isInteger(explicit) && explicit >= 1 && explicit <= 500) return explicit;
 
@@ -1118,23 +1601,115 @@ function getExerciseDefaultReps(elem) {
   return Math.min(500, parsed);
 }
 
-function sumReps(sets) {
-  return sets.reduce((acc, n) => acc + (Number.isFinite(n) ? n : 0), 0);
+function getCompletedSetsAndReps(entryOrSets) {
+  if (Array.isArray(entryOrSets)) {
+    const totalReps = entryOrSets.reduce((acc, n) => acc + (Number.isFinite(n) ? n : 0), 0);
+    return { completedSets: entryOrSets.length, completedReps: totalReps };
+  }
+  if (!entryOrSets || !Array.isArray(entryOrSets.sets)) {
+    return { completedSets: 0, completedReps: 0 };
+  }
+  const sets = entryOrSets.sets;
+  const completed = Array.isArray(entryOrSets.completed)
+    ? entryOrSets.completed
+    : sets.map(r => r > 0);
+  let completedSets = 0;
+  let completedReps = 0;
+  for (let i = 0; i < sets.length; i++) {
+    if (completed[i] === true) {
+      completedSets++;
+      completedReps += Number.isFinite(sets[i]) ? sets[i] : 0;
+    }
+  }
+  return { completedSets, completedReps };
+}
+
+function sumReps(setsOrEntry, completedArr = null) {
+  if (completedArr && Array.isArray(setsOrEntry)) {
+    return getCompletedSetsAndReps({ sets: setsOrEntry, completed: completedArr }).completedReps;
+  }
+  return getCompletedSetsAndReps(setsOrEntry).completedReps;
 }
 
 function formatSetRepCount(setCount, repCount) {
   return `${setCount} ${setCount === 1 ? 'set' : 'sets'} · ${repCount} ${repCount === 1 ? 'rep' : 'reps'}`;
 }
 
-function formatSetsSummary(sets) {
-  return formatSetRepCount(sets.length, sumReps(sets));
+function formatSetsSummary(setsOrEntry) {
+  const { completedSets, completedReps } = getCompletedSetsAndReps(setsOrEntry);
+  return formatSetRepCount(completedSets, completedReps);
+}
+
+function getLogEntryForDateAndKey(dateISO, logKey) {
+  if (!dateISO || !logKey) return null;
+  const day = workoutLogs[dateISO];
+  const entry = day && Object.hasOwn(day, logKey) ? day[logKey] : null;
+  if (!entry || !Array.isArray(entry.sets)) return null;
+  const sets = [...entry.sets];
+  const completed = Array.isArray(entry.completed)
+    ? sets.map((_, idx) => Boolean(entry.completed[idx]))
+    : sets.map(r => r > 0);
+  return {
+    sets,
+    completed,
+    targetSets: entry.targetSets,
+    targetReps: entry.targetReps,
+  };
 }
 
 function getSetsForDateAndKey(dateISO, logKey) {
-  if (!dateISO || !logKey) return [];
-  const day = workoutLogs[dateISO];
-  const entry = day && Object.hasOwn(day, logKey) ? day[logKey] : null;
-  return entry && Array.isArray(entry.sets) ? [...entry.sets] : [];
+  const entry = getLogEntryForDateAndKey(dateISO, logKey);
+  return entry ? entry.sets : [];
+}
+
+function getCircuitState(dateISO, logKey) {
+  const meta = CIRCUIT_META[logKey] || CIRCUIT_META.foundation_pullups;
+  const cfg = circuitConfig[logKey] || { targetSets: meta.defaultSets, targetReps: meta.defaultReps };
+  const dayObj = dateISO && workoutLogs[dateISO];
+  const entry = dayObj && Object.hasOwn(dayObj, logKey) ? dayObj[logKey] : null;
+
+  if (entry) {
+    const targetSets = clampInt(entry.targetSets ?? cfg.targetSets, 1, 20, cfg.targetSets);
+    const targetReps = clampInt(entry.targetReps ?? cfg.targetReps, 1, 500, cfg.targetReps);
+    const rawSets = Array.isArray(entry.sets) ? entry.sets : [];
+    const rawComp = Array.isArray(entry.completed) ? entry.completed : rawSets.map(r => r > 0);
+    const sets = [];
+    const completed = [];
+    for (let i = 0; i < targetSets; i++) {
+      sets.push(i < rawSets.length && Number.isInteger(rawSets[i]) ? clampInt(rawSets[i], 0, 500, targetReps) : targetReps);
+      completed.push(i < rawComp.length ? Boolean(rawComp[i]) : false);
+    }
+    const { completedSets, completedReps } = getCompletedSetsAndReps({ sets, completed });
+    return {
+      logKey,
+      dateISO,
+      meta,
+      targetSets,
+      targetReps,
+      sets,
+      completed,
+      completedSets,
+      completedReps,
+      exceedsCap: completedReps > meta.capMax,
+      hasSavedEntry: true,
+    };
+  }
+
+  const targetSets = clampInt(cfg.targetSets, 1, 20, meta.defaultSets);
+  const targetReps = clampInt(cfg.targetReps, 1, 500, meta.defaultReps);
+  return {
+    logKey,
+    dateISO,
+    meta,
+    targetSets,
+    targetReps,
+    sets: Array(targetSets).fill(targetReps),
+    completed: Array(targetSets).fill(false),
+    completedSets: 0,
+    completedReps: 0,
+    exceedsCap: false,
+    hasSavedEntry: false,
+  };
 }
 
 function getPreviousSessionForKey(logKey, activeDateISO) {
@@ -1144,38 +1719,51 @@ function getPreviousSessionForKey(logKey, activeDateISO) {
     .sort((a, b) => b.localeCompare(a));
 
   for (const d of priorDates) {
-    const sets = getSetsForDateAndKey(d, logKey);
-    if (sets.length > 0) {
-      return { date: d, sets, totalReps: sumReps(sets) };
+    const entry = getLogEntryForDateAndKey(d, logKey);
+    if (entry) {
+      const { completedSets, completedReps } = getCompletedSetsAndReps(entry);
+      if (completedSets > 0 || entry.sets.length > 0) {
+        return { date: d, sets: entry.sets, completed: entry.completed, totalReps: completedReps };
+      }
     }
   }
   return null;
 }
 
-function syncCompletionFromLogs() {
-  let changed = false;
-  document.querySelectorAll('.workout-panel').forEach(panel => {
-    const dateISO = getPanelDateISO(panel);
-    panel.querySelectorAll('.wu-item[data-ex-id], .ex-row[data-ex-id]').forEach(el => {
-      const logKey = getExerciseLogKey(el);
-      const sets = getSetsForDateAndKey(dateISO, logKey);
-      if (sets.length > 0 && !completedExercises.has(el.dataset.exId)) {
-        completedExercises.add(el.dataset.exId);
-        changed = true;
-      }
+function syncCircuitAutoCompletion(dateISO, logKey, completedArr, targetSets) {
+  if (!dateISO || !CIRCUIT_KEYS.includes(logKey)) return;
+  const dayToPanel = { mon: 'd1', tue: 'd2', wed: 'd3', thu: 'd4', fri: 'd5', sat: 'd6', sun: 'd7' };
+  const panelId = dayToPanel[getDayKey(dateISO)];
+  const panel = panelId ? document.getElementById(panelId) : null;
+  if (!panel) return;
+  const completedSets = completedArr.filter(Boolean).length;
+  if (completedSets === targetSets && targetSets > 0) {
+    panel.querySelectorAll(`.wu-item[data-log-key="${CSS.escape(logKey)}"]`).forEach(el => {
+      if (el.dataset.exId) setExerciseCompletedForDate(dateISO, el.dataset.exId, true);
     });
-  });
-  if (changed) saveCompletionState();
+  } else if (completedSets === 0) {
+    panel.querySelectorAll(`.wu-item[data-log-key="${CSS.escape(logKey)}"]`).forEach(el => {
+      if (el.dataset.exId) setExerciseCompletedForDate(dateISO, el.dataset.exId, false);
+    });
+  }
 }
 
-function setSetsForDateAndKey(dateISO, logKey, setsArray, exId = null) {
+function setSetsForDateAndKey(dateISO, logKey, setsArray, exId = null, completedArray = null, extraConfig = null) {
   if (!dateISO || !logKey || LOG_UNSAFE_KEYS.has(dateISO) || LOG_UNSAFE_KEYS.has(logKey)) return;
+  const isCircuit = CIRCUIT_KEYS.includes(logKey);
+  const maxLen = isCircuit ? 20 : 100;
   const cleanSets = (Array.isArray(setsArray) ? setsArray : [])
     .map(n => Math.round(Number(n)))
     .filter(n => Number.isInteger(n) && n >= 0 && n <= 500)
-    .slice(0, 100);
+    .slice(0, maxLen);
 
-  if (cleanSets.length > 0) {
+  const cleanCompleted = Array.isArray(completedArray)
+    ? cleanSets.map((_, idx) => Boolean(completedArray[idx]))
+    : cleanSets.map(r => r > 0);
+
+  if (typeof hideWorkoutUndoBar === 'function') hideWorkoutUndoBar();
+
+  if (cleanSets.length > 0 || (extraConfig && Number.isInteger(extraConfig.targetSets))) {
     if (!workoutLogs[dateISO] || typeof workoutLogs[dateISO] !== 'object') {
       Object.defineProperty(workoutLogs, dateISO, {
         value: Object.create(null),
@@ -1184,15 +1772,25 @@ function setSetsForDateAndKey(dateISO, logKey, setsArray, exId = null) {
         writable: true,
       });
     }
+    const payload = { sets: cleanSets, completed: cleanCompleted };
+    if (extraConfig && Number.isInteger(extraConfig.targetSets)) {
+      payload.targetSets = clampInt(extraConfig.targetSets, 1, 20, 3);
+    }
+    if (extraConfig && Number.isInteger(extraConfig.targetReps)) {
+      payload.targetReps = clampInt(extraConfig.targetReps, 1, 500, 10);
+    }
     Object.defineProperty(workoutLogs[dateISO], logKey, {
-      value: { sets: cleanSets },
+      value: payload,
       enumerable: true,
       configurable: true,
       writable: true,
     });
-    if (exId) {
-      completedExercises.add(exId);
-      saveCompletionState();
+    if (isCircuit) {
+      syncCircuitAutoCompletion(dateISO, logKey, cleanCompleted, payload.targetSets || cleanSets.length);
+    } else if (exId) {
+      const doneCount = cleanCompleted.filter(Boolean).length;
+      if (doneCount > 0) setExerciseCompletedForDate(dateISO, exId, true);
+      else setExerciseCompletedForDate(dateISO, exId, false);
     }
   } else {
     if (workoutLogs[dateISO] && Object.hasOwn(workoutLogs[dateISO], logKey)) {
@@ -1201,18 +1799,263 @@ function setSetsForDateAndKey(dateISO, logKey, setsArray, exId = null) {
         delete workoutLogs[dateISO];
       }
     }
-    if (exId) {
-      completedExercises.delete(exId);
-      saveCompletionState();
+    if (isCircuit) {
+      syncCircuitAutoCompletion(dateISO, logKey, [], 1);
+    } else if (exId) {
+      setExerciseCompletedForDate(dateISO, exId, false);
     }
   }
 
   saveWorkoutLogs();
-  refreshWorkoutLogsUI();
-  if (typeof window.__refreshGoalTracker === 'function') {
-    window.__refreshGoalTracker();
+  refreshWorkoutLogsUI({ skipCardRebuild: true, targetDateISO: dateISO, targetLogKey: logKey });
+  if (typeof window.__refreshGoalCircuitAndLiveLogs === 'function') {
+    window.__refreshGoalCircuitAndLiveLogs(dateISO, logKey);
   }
 }
+
+function updateCircuitExercise(dateISO, logKey, updaterFn, options = {}) {
+  if (!dateISO || !CIRCUIT_KEYS.includes(logKey)) return;
+  const prev = getCircuitState(dateISO, logKey);
+  const next = updaterFn({
+    ...prev,
+    sets: [...prev.sets],
+    completed: [...prev.completed],
+  });
+  if (!next) return;
+
+  const targetSets = clampInt(next.targetSets, 1, 20, prev.targetSets);
+  const targetReps = clampInt(next.targetReps, 1, 500, prev.targetReps);
+
+  const sets = [];
+  const completed = [];
+  for (let i = 0; i < targetSets; i++) {
+    const isDone = i < next.completed.length ? Boolean(next.completed[i]) : false;
+    let repsVal = i < next.sets.length ? clampInt(next.sets[i], 0, 500, targetReps) : targetReps;
+    if (!isDone && next.syncUncompletedReps) {
+      repsVal = targetReps;
+    }
+    sets.push(repsVal);
+    completed.push(isDone);
+  }
+
+  if (options.updateDefaultConfig !== false) {
+    circuitConfig[logKey] = { targetSets, targetReps };
+    saveCircuitConfig();
+  }
+
+  if (typeof hideWorkoutUndoBar === 'function') hideWorkoutUndoBar();
+
+  if (!workoutLogs[dateISO] || typeof workoutLogs[dateISO] !== 'object') {
+    Object.defineProperty(workoutLogs, dateISO, {
+      value: Object.create(null),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  Object.defineProperty(workoutLogs[dateISO], logKey, {
+    value: { sets, completed, targetSets, targetReps },
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+
+  syncCircuitAutoCompletion(dateISO, logKey, completed, targetSets);
+  saveWorkoutLogs();
+
+  const updatedState = getCircuitState(dateISO, logKey);
+  document.querySelectorAll(`.circuit-tracker-card[data-log-key="${CSS.escape(logKey)}"][data-date-iso="${CSS.escape(dateISO)}"]`).forEach((card) => {
+    syncCircuitCardDOM(card, updatedState, {
+      revealRestChip: options.revealRestChip && card === options.sourceCard,
+    });
+  });
+
+  if (options.updateDefaultConfig !== false) {
+    document.querySelectorAll(`.circuit-tracker-card[data-log-key="${CSS.escape(logKey)}"]`).forEach((card) => {
+      const cardISO = card.dataset.dateIso;
+      if (!cardISO || cardISO === dateISO) return;
+      if (!Object.hasOwn(workoutLogs[cardISO] || {}, logKey)) {
+        syncCircuitCardDOM(card, getCircuitState(cardISO, logKey));
+      }
+    });
+  }
+
+  updateDayTabCompletion();
+  if (typeof applyWorkoutFilter === 'function') applyWorkoutFilter();
+  if (typeof window.__refreshGoalCircuitAndLiveLogs === 'function') {
+    window.__refreshGoalCircuitAndLiveLogs(dateISO, logKey);
+  }
+  if (exerciseModal?.open && currentModalLogKey === logKey && currentModalDateISO === dateISO) {
+    renderModalRepLogger(false);
+  }
+}
+
+function buildCircuitSetRowEl(logKey, metaLabel, idx, reps, isDone) {
+  const row = document.createElement('div');
+  row.className = `cset-row${isDone ? ' is-done' : ''}`;
+  row.dataset.setIdx = String(idx);
+
+  const lbl = document.createElement('span');
+  lbl.className = 'cset-label';
+  lbl.textContent = `S${idx + 1}`;
+
+  const inp = document.createElement('input');
+  inp.type = 'number';
+  inp.className = 'cset-rep-input';
+  inp.min = '0';
+  inp.max = '500';
+  inp.step = '1';
+  inp.inputMode = 'numeric';
+  inp.dataset.setIdx = String(idx);
+  inp.dataset.logKey = logKey;
+  inp.value = String(reps);
+  inp.setAttribute('aria-label', `${metaLabel} Set ${idx + 1} completed reps`);
+
+  const doneBtn = document.createElement('button');
+  doneBtn.type = 'button';
+  doneBtn.className = 'cset-done-btn';
+  doneBtn.dataset.setIdx = String(idx);
+  doneBtn.dataset.logKey = logKey;
+  doneBtn.setAttribute('aria-pressed', String(isDone));
+  doneBtn.setAttribute('aria-label', isDone ? `Mark ${metaLabel} Set ${idx + 1} incomplete` : `Mark ${metaLabel} Set ${idx + 1} complete`);
+  doneBtn.textContent = '✓';
+
+  row.append(lbl, inp, doneBtn);
+  return row;
+}
+
+function populateCircuitCardDOM(card, state) {
+  const { logKey, dateISO, meta, targetSets, targetReps, sets, completed, completedSets, completedReps, exceedsCap } = state;
+  card.dataset.logKey = logKey;
+  card.dataset.dateIso = dateISO;
+  card.innerHTML = `
+    <div class="circuit-card-head">
+      <div class="circuit-title-group">
+        <span class="circuit-ex-name">${meta.label}</span>
+        <span class="circuit-cap-pill">${meta.capText}</span>
+        <span class="circuit-cap-advisory" role="status"${exceedsCap ? '' : ' hidden'}>Above daily fatigue cap</span>
+      </div>
+      <div class="circuit-live-summary">
+        <span class="circuit-vol-pill" data-circuit-vol>${completedSets} / ${targetSets} sets · ${completedReps} reps</span>
+      </div>
+    </div>
+    <div class="circuit-config-row">
+      <div class="circuit-stepper-group">
+        <span class="circuit-stepper-lbl">Sets</span>
+        <div class="circuit-stepper">
+          <button type="button" class="btn-stepper" data-circuit-action="dec-sets" data-log-key="${logKey}" aria-label="Decrease ${meta.label} sets">−</button>
+          <input type="number" class="circuit-num-input" data-circuit-field="targetSets" data-log-key="${logKey}" min="1" max="20" step="1" inputmode="numeric" value="${targetSets}" aria-label="${meta.label} number of sets">
+          <button type="button" class="btn-stepper" data-circuit-action="inc-sets" data-log-key="${logKey}" aria-label="Increase ${meta.label} sets">+</button>
+        </div>
+      </div>
+      <div class="circuit-stepper-group">
+        <span class="circuit-stepper-lbl">Target Reps/Set</span>
+        <div class="circuit-stepper">
+          <button type="button" class="btn-stepper" data-circuit-action="dec-reps" data-log-key="${logKey}" aria-label="Decrease ${meta.label} target reps">−</button>
+          <input type="number" class="circuit-num-input" data-circuit-field="targetReps" data-log-key="${logKey}" min="1" max="500" step="1" inputmode="numeric" value="${targetReps}" aria-label="${meta.label} target reps per set">
+          <button type="button" class="btn-stepper" data-circuit-action="inc-reps" data-log-key="${logKey}" aria-label="Increase ${meta.label} target reps">+</button>
+        </div>
+      </div>
+    </div>
+    <div class="circuit-sets-list"></div>
+    <div class="circuit-rest-chip-row" hidden>
+      <button type="button" class="btn-circuit-rest-timer" data-seconds="75" data-label="75s Strength Set Rest (3×6)">Start 75s Rest</button>
+    </div>
+  `;
+  const setsList = card.querySelector('.circuit-sets-list');
+  for (let i = 0; i < targetSets; i++) {
+    setsList.appendChild(buildCircuitSetRowEl(logKey, meta.label, i, sets[i], completed[i]));
+  }
+}
+
+function syncCircuitCardDOM(card, state, options = {}) {
+  if (!card) return;
+  if (!card.querySelector('.circuit-sets-list')) {
+    populateCircuitCardDOM(card, state);
+    return;
+  }
+
+  const { logKey, dateISO, meta, targetSets, targetReps, sets, completed, completedSets, completedReps, exceedsCap } = state;
+  card.dataset.dateIso = dateISO;
+  card.dataset.logKey = logKey;
+
+  const volPill = card.querySelector('[data-circuit-vol]');
+  if (volPill) volPill.textContent = `${completedSets} / ${targetSets} sets · ${completedReps} reps`;
+
+  const advisory = card.querySelector('.circuit-cap-advisory');
+  if (advisory) advisory.hidden = !exceedsCap;
+
+  const setsInput = card.querySelector('.circuit-num-input[data-circuit-field="targetSets"]');
+  if (setsInput && document.activeElement !== setsInput) {
+    setsInput.value = String(targetSets);
+  }
+  const repsInput = card.querySelector('.circuit-num-input[data-circuit-field="targetReps"]');
+  if (repsInput && document.activeElement !== repsInput) {
+    repsInput.value = String(targetReps);
+  }
+
+  const setsList = card.querySelector('.circuit-sets-list');
+  if (setsList) {
+    while (setsList.children.length > targetSets) {
+      setsList.lastElementChild.remove();
+    }
+    for (let i = 0; i < targetSets; i++) {
+      let row = setsList.children[i];
+      if (!row) {
+        row = buildCircuitSetRowEl(logKey, meta.label, i, sets[i], completed[i]);
+        setsList.appendChild(row);
+      } else {
+        row.classList.toggle('is-done', Boolean(completed[i]));
+        const inp = row.querySelector('.cset-rep-input');
+        if (inp && document.activeElement !== inp) {
+          inp.value = String(sets[i]);
+        }
+        const doneBtn = row.querySelector('.cset-done-btn');
+        if (doneBtn) {
+          doneBtn.setAttribute('aria-pressed', String(Boolean(completed[i])));
+          doneBtn.setAttribute('aria-label', completed[i] ? `Mark ${meta.label} Set ${i + 1} incomplete` : `Mark ${meta.label} Set ${i + 1} complete`);
+        }
+      }
+    }
+  }
+
+  if (options.revealRestChip) {
+    const restRow = card.querySelector('.circuit-rest-chip-row');
+    if (restRow) restRow.hidden = false;
+  }
+}
+
+window.__renderGoalCircuitWidget = function renderGoalCircuitWidget(container, dateISO) {
+  if (!container || !dateISO) return;
+  const existingCards = [...container.querySelectorAll('.circuit-tracker-card')];
+  if (existingCards.length !== CIRCUIT_KEYS.length || container.dataset.renderedDate !== dateISO) {
+    container.dataset.renderedDate = dateISO;
+    container.innerHTML = `
+      <div class="goal-circuit-head">
+        <div>
+          <span class="goal-card-eyebrow">Daily 6:15 AM Circuit · Sets &amp; Per-Set Reps</span>
+          <h3>Morning Foundation Circuit</h3>
+        </div>
+        <span class="goal-circuit-date-pill">${dateISO}</span>
+      </div>
+      <div class="goal-circuit-grid"></div>
+    `;
+    const grid = container.querySelector('.goal-circuit-grid');
+    CIRCUIT_KEYS.forEach((logKey) => {
+      const card = document.createElement('div');
+      card.className = 'circuit-tracker-card';
+      card.dataset.circuitMount = 'goals';
+      populateCircuitCardDOM(card, getCircuitState(dateISO, logKey));
+      grid.appendChild(card);
+    });
+  } else {
+    const datePill = container.querySelector('.goal-circuit-date-pill');
+    if (datePill) datePill.textContent = dateISO;
+    CIRCUIT_KEYS.forEach((logKey, idx) => {
+      syncCircuitCardDOM(existingCards[idx], getCircuitState(dateISO, logKey));
+    });
+  }
+};
 
 function updateDailyVolumeBar(panel) {
   if (!panel) return;
@@ -1220,6 +2063,7 @@ function updateDailyVolumeBar(panel) {
   if (!bar) return;
 
   const dateISO = getPanelDateISO(panel);
+  const completedSet = getWorkoutCompletedSet(dateISO);
   const allExercises = panel.querySelectorAll('.ex-row[data-ex-id], .wu-item[data-ex-id]');
   const totalCount = allExercises.length;
   let doneCount = 0;
@@ -1230,20 +2074,21 @@ function updateDailyVolumeBar(panel) {
   allExercises.forEach(el => {
     const exId = el.dataset.exId;
     const logKey = getExerciseLogKey(el);
-    const sets = getSetsForDateAndKey(dateISO, logKey);
-    if (completedExercises.has(exId)) {
+    if (completedSet.has(exId)) {
       doneCount++;
     }
     if (logKey && !seenKeys.has(logKey)) {
       seenKeys.add(logKey);
-      totalSets += sets.length;
-      totalReps += sumReps(sets);
+      const entry = getLogEntryForDateAndKey(dateISO, logKey);
+      const { completedSets, completedReps } = getCompletedSetsAndReps(entry);
+      totalSets += completedSets;
+      totalReps += completedReps;
     }
   });
 
-  const pullReps = sumReps(getSetsForDateAndKey(dateISO, 'foundation_pullups'));
-  const pushReps = sumReps(getSetsForDateAndKey(dateISO, 'foundation_pushups'));
-  const squatReps = sumReps(getSetsForDateAndKey(dateISO, 'foundation_squats'));
+  const pullReps = getCircuitState(dateISO, 'foundation_pullups').completedReps;
+  const pushReps = getCircuitState(dateISO, 'foundation_pushups').completedReps;
+  const squatReps = getCircuitState(dateISO, 'foundation_squats').completedReps;
 
   const dateEl = bar.querySelector('.dvb-date');
   const exEl = bar.querySelector('.dvb-exercises');
@@ -1258,11 +2103,13 @@ function updateDailyVolumeBar(panel) {
 
 function mountWorkoutLogControls() {
   document.querySelectorAll('.workout-panel').forEach(panel => {
+    const dateISO = getPanelDateISO(panel);
     if (!panel.querySelector('.daily-volume-bar')) {
       const bar = document.createElement('div');
       bar.className = 'daily-volume-bar';
       bar.dataset.dayPanel = panel.id;
       bar.setAttribute('aria-label', 'Daily workout volume summary');
+      const isActivePanel = panel.classList.contains('active');
       bar.innerHTML = `
         <div class="dvb-cell">
           <span class="dvb-label">Active Date</span>
@@ -1280,6 +2127,9 @@ function mountWorkoutLogControls() {
           <span class="dvb-label">Everyday Circuit</span>
           <strong class="dvb-val dvb-circuit">Pull-ups: 0 · Push-ups: 0 · Squats: 0</strong>
         </div>
+        <div class="dvb-cell dvb-actions">
+          <button type="button" class="btn-workout-reset" data-panel-id="${panel.id}"${isActivePanel ? ' id="btnWorkoutResetDay"' : ''}>Reset Day Workout</button>
+        </div>
       `;
       const tagRow = panel.querySelector('.wtag-row');
       if (tagRow) {
@@ -1290,8 +2140,43 @@ function mountWorkoutLogControls() {
     }
 
     panel.querySelectorAll('.wu-item[data-ex-id], .ex-row[data-ex-id]').forEach(el => {
-      if (el.querySelector('.ex-log-controls')) return;
       const exTitle = el.dataset.exName || el.querySelector('.ex-name, .wu-t')?.textContent?.trim() || 'Exercise';
+      const logKey = getExerciseLogKey(el);
+
+      // Ensure table .ex-row elements have inline .ex-complete-btn inside .ex-instr-inner
+      if (el.tagName === 'TR') {
+        const instrInner = el.querySelector('td.ex-instr > .ex-instr-inner') || el.querySelector('td.ex-instr');
+        if (instrInner && !el.querySelector('.ex-complete-btn')) {
+          const compBtn = document.createElement('button');
+          compBtn.type = 'button';
+          compBtn.className = 'ex-complete-btn';
+          compBtn.setAttribute('aria-pressed', 'false');
+          compBtn.setAttribute('aria-label', `Mark ${exTitle} complete`);
+          compBtn.textContent = '✓';
+          instrInner.appendChild(compBtn);
+        }
+      } else {
+        const existingCompBtn = el.querySelector('.ex-complete-btn');
+        if (existingCompBtn) {
+          existingCompBtn.setAttribute('aria-pressed', existingCompBtn.getAttribute('aria-pressed') || 'false');
+          existingCompBtn.setAttribute('aria-label', `Mark ${exTitle} complete`);
+        }
+      }
+
+      // Unified .circuit-tracker-card for .wu-item.wu-foundation (replaces legacy .ex-log-controls)
+      if (el.classList.contains('wu-foundation') && CIRCUIT_KEYS.includes(logKey)) {
+        el.querySelector('.ex-log-controls')?.remove();
+        if (!el.querySelector('.circuit-tracker-card')) {
+          const card = document.createElement('div');
+          card.className = 'circuit-tracker-card';
+          card.dataset.circuitMount = 'workout';
+          populateCircuitCardDOM(card, getCircuitState(dateISO, logKey));
+          el.appendChild(card);
+        }
+        return;
+      }
+
+      if (el.querySelector('.ex-log-controls')) return;
       const defaultReps = getExerciseDefaultReps(el);
 
       const controls = document.createElement('div');
@@ -1319,8 +2204,8 @@ function mountWorkoutLogControls() {
       if (el.classList.contains('wu-item')) {
         el.appendChild(controls);
       } else if (el.tagName === 'TR') {
-        const instrCell = el.querySelector('td.ex-instr');
-        if (instrCell) instrCell.appendChild(controls);
+        const instrInner = el.querySelector('td.ex-instr > .ex-instr-inner') || el.querySelector('td.ex-instr');
+        if (instrInner) instrInner.appendChild(controls);
       } else {
         const infoBox = el.querySelector('.ex-info');
         if (infoBox) infoBox.appendChild(controls);
@@ -1341,21 +2226,33 @@ function refreshQuickSetButtonLabels() {
   });
 }
 
-function refreshWorkoutLogsUI() {
+function refreshWorkoutLogsUI(options = {}) {
   document.querySelectorAll('.workout-panel').forEach(panel => {
     const dateISO = getPanelDateISO(panel);
     panel.querySelectorAll('.wu-item[data-ex-id], .ex-row[data-ex-id]').forEach(el => {
       const logKey = getExerciseLogKey(el);
-      const sets = getSetsForDateAndKey(dateISO, logKey);
+      if (el.classList.contains('wu-foundation') && CIRCUIT_KEYS.includes(logKey)) {
+        const card = el.querySelector('.circuit-tracker-card');
+        if (card && (!options.skipCardRebuild || dateISO !== options.targetDateISO || logKey !== options.targetLogKey)) {
+          syncCircuitCardDOM(card, getCircuitState(dateISO, logKey));
+        }
+        const cState = getCircuitState(dateISO, logKey);
+        el.classList.toggle('has-logged-sets', cState.completedSets > 0);
+        return;
+      }
+
+      const entry = getLogEntryForDateAndKey(dateISO, logKey);
+      const { completedSets } = getCompletedSetsAndReps(entry);
       const badge = el.querySelector('.ex-log-badge');
       if (badge) {
-        badge.textContent = formatSetsSummary(sets);
-        badge.classList.toggle('has-logs', sets.length > 0);
+        badge.textContent = formatSetsSummary(entry);
+        badge.classList.toggle('has-logs', completedSets > 0);
       }
-      el.classList.toggle('has-logged-sets', sets.length > 0);
+      el.classList.toggle('has-logged-sets', completedSets > 0);
     });
   });
   updateDayTabCompletion();
+  if (typeof applyWorkoutFilter === 'function') applyWorkoutFilter();
 }
 
 function appendQuickSet(elem) {
@@ -1365,23 +2262,335 @@ function appendQuickSet(elem) {
   const logKey = getExerciseLogKey(elem);
   const exId = elem.dataset.exId;
   const defaultReps = getExerciseDefaultReps(elem);
-  const current = getSetsForDateAndKey(dateISO, logKey);
-  current.push(defaultReps);
-  setSetsForDateAndKey(dateISO, logKey, current, exId);
+  const entry = getLogEntryForDateAndKey(dateISO, logKey) || { sets: [], completed: [] };
+  entry.sets.push(defaultReps);
+  entry.completed.push(true);
+  setSetsForDateAndKey(dateISO, logKey, entry.sets, exId, entry.completed);
   const title = elem.dataset.exName || elem.querySelector('.ex-name, .wu-t')?.textContent?.trim() || 'Exercise';
-  announceA11y(`Added set of ${defaultReps} reps to ${title} (${formatSetsSummary(current)}).`);
+  announceA11y(`Added set of ${defaultReps} reps to ${title} (${formatSetsSummary(entry)}).`);
+}
+
+// ---- Workout Filter Bar (all | todo | done) ----
+const workoutFilterBar = document.getElementById('workoutFilterBar');
+let activeWorkoutFilter = 'all';
+
+function applyWorkoutFilter() {
+  const activePanel = document.querySelector('.workout-panel.active');
+  if (!activePanel) return;
+  const dateISO = getPanelDateISO(activePanel);
+  const completedSet = getWorkoutCompletedSet(dateISO);
+
+  let allCount = 0;
+  let todoCount = 0;
+  let doneCount = 0;
+
+  activePanel.querySelectorAll('.wu-item[data-ex-id], .ex-row[data-ex-id]').forEach(el => {
+    const hiddenByGroup = el.closest('.ex-group')?.style.display === 'none';
+    const hiddenByEquip = el.classList.contains('bodyweight-hidden') || hiddenByGroup;
+    if (hiddenByEquip) {
+      el.classList.remove('workout-filter-hidden');
+      el.hidden = false;
+      el.style.display = '';
+      return;
+    }
+
+    const isDone = completedSet.has(el.dataset.exId);
+    allCount++;
+    if (isDone) doneCount++;
+    else todoCount++;
+
+    const matches = activeWorkoutFilter === 'all'
+      || (activeWorkoutFilter === 'done' && isDone)
+      || (activeWorkoutFilter === 'todo' && !isDone);
+
+    const hasFocus = el.contains(document.activeElement);
+    const shouldHide = !matches && !hasFocus;
+    el.classList.toggle('workout-filter-hidden', shouldHide);
+    el.hidden = shouldHide;
+    el.style.display = shouldHide ? 'none' : '';
+  });
+
+  if (workoutFilterBar) {
+    workoutFilterBar.querySelectorAll('[data-workout-filter]').forEach(btn => {
+      const mode = btn.dataset.workoutFilter;
+      const isSelected = mode === activeWorkoutFilter;
+      btn.classList.toggle('active', isSelected);
+      btn.setAttribute('aria-pressed', String(isSelected));
+      if (mode === 'all') btn.textContent = `All (${allCount})`;
+      else if (mode === 'todo') btn.textContent = `To Do (${todoCount})`;
+      else if (mode === 'done') btn.textContent = `Done (${doneCount})`;
+    });
+  }
+}
+
+window.__applyWorkoutFilter = applyWorkoutFilter;
+
+if (workoutFilterBar) {
+  workoutFilterBar.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-workout-filter]');
+    if (!btn) return;
+    activeWorkoutFilter = btn.dataset.workoutFilter || 'all';
+    applyWorkoutFilter();
+    announceA11y(`Showing ${btn.textContent} exercises.`);
+  });
+}
+
+// ---- Workout Day Reset & Undo ----
+const workoutResetUndoBar = document.getElementById('workoutResetUndoBar');
+const btnWorkoutUndoReset = document.getElementById('btnWorkoutUndoReset');
+let lastWorkoutResetSnapshot = null;
+let workoutUndoTimer = null;
+
+function hideWorkoutUndoBar() {
+  if (workoutUndoTimer) {
+    clearTimeout(workoutUndoTimer);
+    workoutUndoTimer = null;
+  }
+  if (workoutResetUndoBar) workoutResetUndoBar.hidden = true;
+}
+
+function resetWorkoutDayForPanel(panel) {
+  if (!panel) return;
+  const dateISO = getPanelDateISO(panel);
+  const prevCompleted = [...getWorkoutCompletedSet(dateISO)];
+  const prevLogs = Object.hasOwn(workoutLogs, dateISO)
+    ? JSON.parse(JSON.stringify(workoutLogs[dateISO]))
+    : null;
+
+  lastWorkoutResetSnapshot = { dateISO, completed: prevCompleted, logs: prevLogs };
+
+  if (Object.hasOwn(workoutCompletedMap, dateISO)) {
+    delete workoutCompletedMap[dateISO];
+    saveWorkoutCompletedMap();
+  }
+  if (Object.hasOwn(workoutLogs, dateISO)) {
+    delete workoutLogs[dateISO];
+    saveWorkoutLogs();
+  }
+
+  refreshWorkoutLogsUI();
+  if (typeof window.__refreshGoalCircuitAndLiveLogs === 'function') {
+    window.__refreshGoalCircuitAndLiveLogs(dateISO, null);
+  }
+
+  if (workoutResetUndoBar) {
+    const msgEl = workoutResetUndoBar.querySelector('.undo-bar-msg');
+    if (msgEl) msgEl.textContent = `Cleared workout progress for ${dateISO}.`;
+    workoutResetUndoBar.hidden = false;
+    if (workoutUndoTimer) clearTimeout(workoutUndoTimer);
+    workoutUndoTimer = setTimeout(hideWorkoutUndoBar, 8000);
+  }
+  announceA11y(`Cleared workout completion and logs for ${dateISO}.`);
+}
+
+if (btnWorkoutUndoReset) {
+  btnWorkoutUndoReset.addEventListener('click', () => {
+    if (!lastWorkoutResetSnapshot) return;
+    const { dateISO, completed, logs } = lastWorkoutResetSnapshot;
+    if (Array.isArray(completed) && completed.length > 0) {
+      Object.defineProperty(workoutCompletedMap, dateISO, {
+        value: [...completed],
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    } else {
+      delete workoutCompletedMap[dateISO];
+    }
+    saveWorkoutCompletedMap();
+
+    if (logs && typeof logs === 'object') {
+      const sanitizedDay = sanitizeWorkoutLogsObj({ [dateISO]: logs });
+      if (Object.hasOwn(sanitizedDay, dateISO)) {
+        Object.defineProperty(workoutLogs, dateISO, {
+          value: sanitizedDay[dateISO],
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
+    } else {
+      delete workoutLogs[dateISO];
+    }
+    saveWorkoutLogs();
+
+    lastWorkoutResetSnapshot = null;
+    hideWorkoutUndoBar();
+    refreshWorkoutLogsUI();
+    if (typeof window.__refreshGoalCircuitAndLiveLogs === 'function') {
+      window.__refreshGoalCircuitAndLiveLogs(dateISO, null);
+    }
+    announceA11y(`Restored workout progress for ${dateISO}.`);
+  });
 }
 
 function reloadWorkoutLogsFromStorage() {
+  circuitConfig = loadCircuitConfig();
   workoutLogs = loadWorkoutLogs();
-  syncCompletionFromLogs();
   refreshWorkoutLogsUI();
 }
 
 window.__reloadWorkoutLogsFromStorage = reloadWorkoutLogsFromStorage;
+window.__reloadCircuitConfigFromStorage = () => {
+  circuitConfig = loadCircuitConfig();
+  refreshWorkoutLogsUI();
+};
+window.__refreshWorkoutForDateChange = () => {
+  refreshWorkoutLogsUI();
+  reloadWorkoutCompletionFromStorage();
+};
+
+// Delegated handlers for .circuit-tracker-card & .btn-workout-reset
+document.addEventListener('click', (e) => {
+  const resetBtn = e.target.closest('.btn-workout-reset');
+  if (resetBtn) {
+    e.stopPropagation();
+    const panel = resetBtn.closest('.workout-panel') || document.getElementById(resetBtn.dataset.panelId || '');
+    resetWorkoutDayForPanel(panel);
+    return;
+  }
+
+  const stepperBtn = e.target.closest('.btn-stepper[data-circuit-action]');
+  if (stepperBtn) {
+    e.stopPropagation();
+    const card = stepperBtn.closest('.circuit-tracker-card');
+    if (!card) return;
+    const dateISO = card.dataset.dateIso;
+    const logKey = card.dataset.logKey;
+    const action = stepperBtn.dataset.circuitAction;
+    updateCircuitExercise(dateISO, logKey, (st) => {
+      if (action === 'dec-sets') st.targetSets = Math.max(1, st.targetSets - 1);
+      else if (action === 'inc-sets') st.targetSets = Math.min(20, st.targetSets + 1);
+      else if (action === 'dec-reps') {
+        st.targetReps = Math.max(1, st.targetReps - 1);
+        st.syncUncompletedReps = true;
+      } else if (action === 'inc-reps') {
+        st.targetReps = Math.min(500, st.targetReps + 1);
+        st.syncUncompletedReps = true;
+      }
+      return st;
+    }, { sourceCard: card });
+    const nextState = getCircuitState(dateISO, logKey);
+    announceA11y(`${nextState.meta.label}: ${nextState.targetSets} sets of ${nextState.targetReps} reps.`);
+    return;
+  }
+
+  const setDoneBtn = e.target.closest('.cset-done-btn[data-set-idx]');
+  if (setDoneBtn) {
+    e.stopPropagation();
+    const card = setDoneBtn.closest('.circuit-tracker-card');
+    if (!card) return;
+    const dateISO = card.dataset.dateIso;
+    const logKey = card.dataset.logKey;
+    const idx = parseInt(setDoneBtn.dataset.setIdx || '-1', 10);
+    let becameDone = false;
+    updateCircuitExercise(dateISO, logKey, (st) => {
+      if (idx < 0 || idx >= st.targetSets) return null;
+      const repInput = card.querySelector(`.cset-rep-input[data-set-idx="${idx}"]`);
+      if (repInput) {
+        const parsed = parseInt(repInput.value, 10);
+        if (!Number.isNaN(parsed)) st.sets[idx] = clampInt(parsed, 0, 500, st.targetReps);
+      }
+      st.completed[idx] = !st.completed[idx];
+      becameDone = st.completed[idx];
+      return st;
+    }, { sourceCard: card, updateDefaultConfig: false, revealRestChip: true });
+    const nextState = getCircuitState(dateISO, logKey);
+    announceA11y(`${nextState.meta.label} Set ${idx + 1} ${becameDone ? 'completed' : 'unchecked'}. ${nextState.completedSets} of ${nextState.targetSets} sets, ${nextState.completedReps} reps.`);
+    return;
+  }
+
+  const restChipBtn = e.target.closest('.btn-circuit-rest-timer');
+  if (restChipBtn) {
+    e.stopPropagation();
+    const sec = parseInt(restChipBtn.dataset.seconds || '75', 10);
+    const label = restChipBtn.dataset.label || '75s Strength Set Rest (3×6)';
+    if (typeof window.__startPresetTimer === 'function') {
+      window.__startPresetTimer(sec, label);
+    }
+  }
+});
+
+document.addEventListener('input', (e) => {
+  const numInp = e.target.closest('.circuit-num-input[data-circuit-field]');
+  if (numInp) {
+    const card = numInp.closest('.circuit-tracker-card');
+    if (!card || numInp.value === '') return;
+    const parsed = parseInt(numInp.value, 10);
+    if (Number.isNaN(parsed)) return;
+    const dateISO = card.dataset.dateIso;
+    const logKey = card.dataset.logKey;
+    const field = numInp.dataset.circuitField;
+    updateCircuitExercise(dateISO, logKey, (st) => {
+      if (field === 'targetSets') st.targetSets = clampInt(parsed, 1, 20, st.targetSets);
+      else if (field === 'targetReps') {
+        st.targetReps = clampInt(parsed, 1, 500, st.targetReps);
+        st.syncUncompletedReps = true;
+      }
+      return st;
+    }, { sourceCard: card });
+    return;
+  }
+
+  const repInp = e.target.closest('.cset-rep-input[data-set-idx]');
+  if (repInp) {
+    const card = repInp.closest('.circuit-tracker-card');
+    if (!card || repInp.value === '') return;
+    const parsed = parseInt(repInp.value, 10);
+    if (Number.isNaN(parsed)) return;
+    const idx = parseInt(repInp.dataset.setIdx || '-1', 10);
+    const dateISO = card.dataset.dateIso;
+    const logKey = card.dataset.logKey;
+    updateCircuitExercise(dateISO, logKey, (st) => {
+      if (idx < 0 || idx >= st.targetSets) return null;
+      st.sets[idx] = clampInt(parsed, 0, 500, st.targetReps);
+      return st;
+    }, { sourceCard: card, updateDefaultConfig: false });
+  }
+});
+
+document.addEventListener('change', (e) => {
+  const numInp = e.target.closest('.circuit-num-input[data-circuit-field]');
+  if (numInp) {
+    const card = numInp.closest('.circuit-tracker-card');
+    if (!card) return;
+    const dateISO = card.dataset.dateIso;
+    const logKey = card.dataset.logKey;
+    const field = numInp.dataset.circuitField;
+    const parsed = parseInt(numInp.value, 10);
+    updateCircuitExercise(dateISO, logKey, (st) => {
+      if (field === 'targetSets') {
+        st.targetSets = Number.isNaN(parsed) ? st.targetSets : clampInt(parsed, 1, 20, st.targetSets);
+        numInp.value = String(st.targetSets);
+      } else if (field === 'targetReps') {
+        st.targetReps = Number.isNaN(parsed) ? st.targetReps : clampInt(parsed, 1, 500, st.targetReps);
+        st.syncUncompletedReps = true;
+        numInp.value = String(st.targetReps);
+      }
+      return st;
+    }, { sourceCard: card });
+    return;
+  }
+
+  const repInp = e.target.closest('.cset-rep-input[data-set-idx]');
+  if (repInp) {
+    const card = repInp.closest('.circuit-tracker-card');
+    if (!card) return;
+    const idx = parseInt(repInp.dataset.setIdx || '-1', 10);
+    const dateISO = card.dataset.dateIso;
+    const logKey = card.dataset.logKey;
+    const parsed = parseInt(repInp.value, 10);
+    updateCircuitExercise(dateISO, logKey, (st) => {
+      if (idx < 0 || idx >= st.targetSets) return null;
+      const clamped = Number.isNaN(parsed) ? 0 : clampInt(parsed, 0, 500, 0);
+      st.sets[idx] = clamped;
+      repInp.value = String(clamped);
+      return st;
+    }, { sourceCard: card, updateDefaultConfig: false });
+  }
+});
 
 mountWorkoutLogControls();
-syncCompletionFromLogs();
 reloadWorkoutCompletionFromStorage();
 refreshWorkoutLogsUI();
 
@@ -1427,28 +2636,51 @@ let currentModalPrevSession = null;
 
 function syncModalMarkCompleteButton() {
   if (!btnMarkComplete) return;
-  if (currentModalExId && completedExercises.has(currentModalExId)) {
-    btnMarkComplete.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Completed ✓`;
+  const isDone = Boolean(currentModalExId && currentModalDateISO && isExerciseCompleted(currentModalDateISO, currentModalExId));
+  btnMarkComplete.setAttribute('aria-pressed', String(isDone));
+  if (isDone) {
+    btnMarkComplete.innerHTML = `<svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Completed ✓ · Undo`;
     btnMarkComplete.className = 'btn-modal-action completed-state';
   } else {
-    btnMarkComplete.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Mark Set Complete`;
+    btnMarkComplete.innerHTML = `<svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Mark Complete`;
     btnMarkComplete.className = 'btn-modal-action';
     btnMarkComplete.style.background = '';
     btnMarkComplete.style.color = '';
   }
 }
 
+function getModalSetState() {
+  if (!currentModalDateISO || !currentModalLogKey) return { sets: [], completed: [], isCircuit: false };
+  if (CIRCUIT_KEYS.includes(currentModalLogKey)) {
+    const st = getCircuitState(currentModalDateISO, currentModalLogKey);
+    return {
+      isCircuit: true,
+      sets: st.sets,
+      completed: st.completed,
+      targetSets: st.targetSets,
+      targetReps: st.targetReps,
+    };
+  }
+  const entry = getLogEntryForDateAndKey(currentModalDateISO, currentModalLogKey);
+  return {
+    isCircuit: false,
+    sets: entry ? entry.sets : [],
+    completed: entry ? entry.completed : [],
+  };
+}
+
 function renderModalRepLogger(focusLastInput = false) {
   if (!modalRepLogger || !modalSetList) return;
-  const sets = getSetsForDateAndKey(currentModalDateISO, currentModalLogKey);
+  const state = getModalSetState();
+  const { sets, completed, isCircuit } = state;
   currentModalPrevSession = getPreviousSessionForKey(currentModalLogKey, currentModalDateISO);
 
   if (modalLogDate) modalLogDate.textContent = currentModalDateISO;
-  if (modalLogSummary) modalLogSummary.textContent = formatSetsSummary(sets);
+  if (modalLogSummary) modalLogSummary.textContent = formatSetsSummary({ sets, completed });
 
   if (modalPrevSessionText && btnModalRepeatLast) {
     if (currentModalPrevSession) {
-      modalPrevSessionText.textContent = `Last: ${formatSetsSummary(currentModalPrevSession.sets)} on ${currentModalPrevSession.date}`;
+      modalPrevSessionText.textContent = `Last: ${formatSetsSummary(currentModalPrevSession)} on ${currentModalPrevSession.date}`;
       btnModalRepeatLast.hidden = false;
     } else {
       modalPrevSessionText.textContent = 'No previous session logged';
@@ -1457,7 +2689,9 @@ function renderModalRepLogger(focusLastInput = false) {
   }
 
   if (btnModalClearLog) {
-    btnModalClearLog.disabled = sets.length === 0;
+    btnModalClearLog.disabled = isCircuit
+      ? (!Object.hasOwn(workoutLogs[currentModalDateISO] || {}, currentModalLogKey) && !isExerciseCompleted(currentModalDateISO, currentModalExId))
+      : sets.length === 0;
   }
 
   modalSetList.textContent = '';
@@ -1468,8 +2702,9 @@ function renderModalRepLogger(focusLastInput = false) {
     modalSetList.appendChild(empty);
   } else {
     sets.forEach((reps, idx) => {
+      const isDone = Boolean(completed[idx]);
       const row = document.createElement('div');
-      row.className = 'mrl-set-row';
+      row.className = `mrl-set-row${isDone ? ' is-done' : ''}`;
 
       const label = document.createElement('label');
       label.className = 'mrl-set-label';
@@ -1491,14 +2726,25 @@ function renderModalRepLogger(focusLastInput = false) {
       unit.className = 'mrl-set-unit';
       unit.textContent = 'reps';
 
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'btn-mrl-toggle';
+      toggleBtn.dataset.toggleIdx = String(idx);
+      toggleBtn.setAttribute('aria-pressed', String(isDone));
+      toggleBtn.setAttribute('aria-label', isDone ? `Mark Set ${idx + 1} incomplete` : `Mark Set ${idx + 1} complete`);
+      toggleBtn.textContent = '✓';
+
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn-mrl-del';
       delBtn.dataset.delIdx = String(idx);
       delBtn.textContent = '×';
       delBtn.setAttribute('aria-label', `Delete Set ${idx + 1}`);
+      if (isCircuit && sets.length <= 1) {
+        delBtn.disabled = true;
+      }
 
-      row.append(label, input, unit, delBtn);
+      row.append(label, input, unit, toggleBtn, delBtn);
       modalSetList.appendChild(row);
     });
 
@@ -1629,20 +2875,27 @@ if (exerciseModal) {
     if (!modalSetList || !currentModalLogKey || !currentModalDateISO) return;
     const inputs = [...modalSetList.querySelectorAll('.mrl-set-input')];
     if (inputs.length === 0) return;
-    const sets = getSetsForDateAndKey(currentModalDateISO, currentModalLogKey);
+    const state = getModalSetState();
     let dirty = false;
     inputs.forEach((inp) => {
       const idx = parseInt(inp.dataset.setIdx || '-1', 10);
-      if (idx < 0 || idx >= sets.length) return;
+      if (idx < 0 || idx >= state.sets.length) return;
       const parsed = parseInt(inp.value, 10);
       const clamped = Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(500, parsed));
-      if (sets[idx] !== clamped) {
-        sets[idx] = clamped;
+      if (state.sets[idx] !== clamped) {
+        state.sets[idx] = clamped;
         dirty = true;
       }
     });
     if (dirty) {
-      setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, sets, currentModalExId);
+      if (state.isCircuit) {
+        updateCircuitExercise(currentModalDateISO, currentModalLogKey, (st) => {
+          st.sets = state.sets;
+          return st;
+        }, { updateDefaultConfig: false });
+      } else {
+        setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, state.sets, currentModalExId, state.completed);
+      }
     }
   });
 }
@@ -1653,15 +2906,22 @@ if (modalSetList) {
     if (!inp || !currentModalLogKey || !currentModalDateISO) return;
     const idx = parseInt(inp.dataset.setIdx || '-1', 10);
     if (idx < 0) return;
-    const sets = getSetsForDateAndKey(currentModalDateISO, currentModalLogKey);
-    if (idx >= sets.length) return;
+    const state = getModalSetState();
+    if (idx >= state.sets.length) return;
     if (inp.value === '') return;
     const parsed = parseInt(inp.value, 10);
     if (Number.isNaN(parsed)) return;
     const clamped = Math.max(0, Math.min(500, parsed));
-    sets[idx] = clamped;
-    setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, sets, currentModalExId);
-    if (modalLogSummary) modalLogSummary.textContent = formatSetsSummary(sets);
+    state.sets[idx] = clamped;
+    if (state.isCircuit) {
+      updateCircuitExercise(currentModalDateISO, currentModalLogKey, (st) => {
+        st.sets[idx] = clamped;
+        return st;
+      }, { updateDefaultConfig: false });
+    } else {
+      setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, state.sets, currentModalExId, state.completed);
+    }
+    if (modalLogSummary) modalLogSummary.textContent = formatSetsSummary(state);
     syncModalMarkCompleteButton();
   });
 
@@ -1670,55 +2930,137 @@ if (modalSetList) {
     if (!inp || !currentModalLogKey || !currentModalDateISO) return;
     const idx = parseInt(inp.dataset.setIdx || '-1', 10);
     if (idx < 0) return;
-    const sets = getSetsForDateAndKey(currentModalDateISO, currentModalLogKey);
-    if (idx >= sets.length) return;
+    const state = getModalSetState();
+    if (idx >= state.sets.length) return;
     const parsed = parseInt(inp.value, 10);
     const clamped = Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(500, parsed));
     inp.value = String(clamped);
-    sets[idx] = clamped;
-    setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, sets, currentModalExId);
-    if (modalLogSummary) modalLogSummary.textContent = formatSetsSummary(sets);
+    state.sets[idx] = clamped;
+    if (state.isCircuit) {
+      updateCircuitExercise(currentModalDateISO, currentModalLogKey, (st) => {
+        st.sets[idx] = clamped;
+        return st;
+      }, { updateDefaultConfig: false });
+    } else {
+      setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, state.sets, currentModalExId, state.completed);
+    }
+    if (modalLogSummary) modalLogSummary.textContent = formatSetsSummary(state);
     syncModalMarkCompleteButton();
   });
 
   modalSetList.addEventListener('click', (e) => {
+    const toggleBtn = e.target.closest('.btn-mrl-toggle');
+    if (toggleBtn && currentModalLogKey && currentModalDateISO) {
+      const idx = parseInt(toggleBtn.dataset.toggleIdx || '-1', 10);
+      const state = getModalSetState();
+      if (idx < 0 || idx >= state.sets.length) return;
+      state.completed[idx] = !state.completed[idx];
+      if (state.isCircuit) {
+        updateCircuitExercise(currentModalDateISO, currentModalLogKey, (st) => {
+          st.completed[idx] = state.completed[idx];
+          return st;
+        }, { updateDefaultConfig: false });
+      } else {
+        setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, state.sets, currentModalExId, state.completed);
+      }
+      renderModalRepLogger(false);
+      announceA11y(`Set ${idx + 1} ${state.completed[idx] ? 'completed' : 'unchecked'}. ${formatSetsSummary(state)}.`);
+      return;
+    }
+
     const delBtn = e.target.closest('.btn-mrl-del');
     if (!delBtn || !currentModalLogKey || !currentModalDateISO) return;
     const idx = parseInt(delBtn.dataset.delIdx || '-1', 10);
-    const sets = getSetsForDateAndKey(currentModalDateISO, currentModalLogKey);
-    if (idx < 0 || idx >= sets.length) return;
-    sets.splice(idx, 1);
-    setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, sets, currentModalExId);
+    const state = getModalSetState();
+    if (idx < 0 || idx >= state.sets.length) return;
+    if (state.isCircuit) {
+      if (state.sets.length <= 1) return;
+      state.sets.splice(idx, 1);
+      state.completed.splice(idx, 1);
+      updateCircuitExercise(currentModalDateISO, currentModalLogKey, (st) => {
+        st.targetSets = Math.max(1, st.targetSets - 1);
+        st.sets = state.sets;
+        st.completed = state.completed;
+        return st;
+      });
+    } else {
+      state.sets.splice(idx, 1);
+      state.completed.splice(idx, 1);
+      setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, state.sets, currentModalExId, state.completed);
+    }
     renderModalRepLogger(false);
-    announceA11y(`Removed set ${idx + 1}. ${formatSetsSummary(sets)}.`);
+    announceA11y(`Removed set ${idx + 1}. ${formatSetsSummary(getModalSetState())}.`);
   });
 }
 
 if (btnModalAddSet) {
   btnModalAddSet.addEventListener('click', () => {
     if (!currentModalLogKey || !currentModalDateISO) return;
-    const sets = getSetsForDateAndKey(currentModalDateISO, currentModalLogKey);
-    sets.push(currentModalDefaultReps);
-    setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, sets, currentModalExId);
+    if (CIRCUIT_KEYS.includes(currentModalLogKey)) {
+      const cur = getCircuitState(currentModalDateISO, currentModalLogKey);
+      if (cur.targetSets >= 20) return;
+      updateCircuitExercise(currentModalDateISO, currentModalLogKey, (st) => {
+        st.targetSets = Math.min(20, st.targetSets + 1);
+        st.sets.push(st.targetReps);
+        st.completed.push(false);
+        return st;
+      });
+      renderModalRepLogger(true);
+      announceA11y(`Added set ${cur.targetSets + 1} (${cur.targetReps} target reps).`);
+      return;
+    }
+    const state = getModalSetState();
+    state.sets.push(currentModalDefaultReps);
+    state.completed.push(true);
+    setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, state.sets, currentModalExId, state.completed);
     renderModalRepLogger(true);
-    announceA11y(`Added set ${sets.length} with ${currentModalDefaultReps} reps.`);
+    announceA11y(`Added set ${state.sets.length} with ${currentModalDefaultReps} reps.`);
   });
 }
 
 if (btnModalRepeatLast) {
   btnModalRepeatLast.addEventListener('click', () => {
     if (!currentModalPrevSession || !currentModalLogKey || !currentModalDateISO) return;
-    const copied = [...currentModalPrevSession.sets];
-    setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, copied, currentModalExId);
+    const copiedSets = [...currentModalPrevSession.sets];
+    const copiedComp = Array.isArray(currentModalPrevSession.completed)
+      ? [...currentModalPrevSession.completed]
+      : copiedSets.map(r => r > 0);
+    if (CIRCUIT_KEYS.includes(currentModalLogKey)) {
+      updateCircuitExercise(currentModalDateISO, currentModalLogKey, (st) => {
+        st.targetSets = clampInt(copiedSets.length, 1, 20, st.targetSets);
+        st.sets = copiedSets.slice(0, 20);
+        st.completed = copiedComp.slice(0, 20);
+        return st;
+      });
+    } else {
+      setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, copiedSets, currentModalExId, copiedComp);
+    }
     renderModalRepLogger(false);
-    announceA11y(`Repeated last session (${formatSetsSummary(copied)} from ${currentModalPrevSession.date}).`);
+    announceA11y(`Repeated last session (${formatSetsSummary({ sets: copiedSets, completed: copiedComp })} from ${currentModalPrevSession.date}).`);
   });
 }
 
 if (btnModalClearLog) {
   btnModalClearLog.addEventListener('click', () => {
     if (!currentModalLogKey || !currentModalDateISO) return;
-    setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, [], currentModalExId);
+    if (CIRCUIT_KEYS.includes(currentModalLogKey)) {
+      if (workoutLogs[currentModalDateISO] && Object.hasOwn(workoutLogs[currentModalDateISO], currentModalLogKey)) {
+        delete workoutLogs[currentModalDateISO][currentModalLogKey];
+        if (Object.keys(workoutLogs[currentModalDateISO]).length === 0) {
+          delete workoutLogs[currentModalDateISO];
+        }
+        saveWorkoutLogs();
+      }
+      if (currentModalExId) {
+        setExerciseCompletedForDate(currentModalDateISO, currentModalExId, false);
+      }
+      refreshWorkoutLogsUI();
+      if (typeof window.__refreshGoalCircuitAndLiveLogs === 'function') {
+        window.__refreshGoalCircuitAndLiveLogs(currentModalDateISO, currentModalLogKey);
+      }
+    } else {
+      setSetsForDateAndKey(currentModalDateISO, currentModalLogKey, [], currentModalExId, []);
+    }
     renderModalRepLogger(false);
     announceA11y('Cleared exercise log for this date.');
   });
@@ -1726,6 +3068,7 @@ if (btnModalClearLog) {
 
 // Attach Event Listeners to Exercise Rows & Buttons
 document.addEventListener('click', (e) => {
+  if (e.target.closest('.circuit-tracker-card, .btn-workout-reset')) return;
   const quickSetBtn = e.target.closest('.btn-ex-quick-set');
   const logRepsBtn = e.target.closest('.btn-ex-log-reps');
   const demoBtn = e.target.closest('.btn-ex-demo');
@@ -1745,9 +3088,9 @@ document.addEventListener('click', (e) => {
     e.stopPropagation();
     const row = completeBtn.closest('.ex-row[data-ex-id], .wu-item[data-ex-id]');
     if (row) {
-      markExerciseComplete(row.dataset.exId, true);
+      const dateISO = resolveDateISOForExElement(row);
+      const isDone = markExerciseComplete(row.dataset.exId, true, dateISO);
       const title = row.dataset.exName || row.querySelector('.ex-name, .wu-t')?.textContent?.trim() || 'Exercise';
-      const isDone = completedExercises.has(row.dataset.exId);
       announceA11y(`${title} marked ${isDone ? 'complete' : 'incomplete'}.`);
     }
   } else if (demoBtn) {
@@ -1765,20 +3108,15 @@ modalCloseBtn.addEventListener('click', closeExerciseModal);
 
 bindDialogLightDismiss(exerciseModal, closeExerciseModal);
 
-// Mark Set Complete Handler
+// Mark Complete / Undo Toggle Handler
 btnMarkComplete.addEventListener('click', () => {
-  if (currentModalExId && completedExercises.has(currentModalExId)) return;
-  
   if (navigator.vibrate) navigator.vibrate([40, 30, 40]);
-  
   if (currentModalExId) {
-    markExerciseComplete(currentModalExId);
+    const nextDone = markExerciseComplete(currentModalExId, true, currentModalDateISO);
+    syncModalMarkCompleteButton();
+    const title = modalExTitle?.textContent?.trim() || 'Exercise';
+    announceA11y(`${title} marked ${nextDone ? 'complete' : 'incomplete'}.`);
   }
-  
-  btnMarkComplete.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Completed ✓`;
-  btnMarkComplete.className = 'btn-modal-action completed-state';
-  
-  setTimeout(closeExerciseModal, 700);
 });
 
 // ================================================================
@@ -1793,7 +3131,10 @@ function loadUserTargets() {
   let savedTargets = {};
   try {
     const raw = lsGet(STORE.targets, STORE.targetsLegacy);
-    savedTargets = raw ? (JSON.parse(raw) || {}) : {};
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      savedTargets = parsed;
+    }
   } catch {
     savedTargets = {};
   }
@@ -1869,7 +3210,7 @@ function applyUserTargetsToUI(t) {
       updateWaterUI();
     }
   } else {
-    window.__waterGoalMl = 4000;
+    window.__waterGoalMl = 3500;
     updateWaterUI();
   }
   if (typeof window.__refreshGoalTracker === 'function') {
@@ -1914,6 +3255,9 @@ function requestAdaptation() {
     STORE.equip,
     STORE.intensity,
     STORE.completed,
+    STORE.workoutCompleted,
+    STORE.circuitConfig,
+    STORE.water,
     STORE.targets,
     STORE.nutritionPlan,
     STORE.planBDay,
@@ -2058,6 +3402,18 @@ function requestAdaptation() {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
       return JSON.stringify(sanitizeWorkoutLogsObj(parsed));
     }
+    if (key === STORE.workoutCompleted) {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      return JSON.stringify(sanitizeWorkoutCompletedMapObj(parsed));
+    }
+    if (key === STORE.circuitConfig) {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      return JSON.stringify(sanitizeCircuitConfigObj(parsed));
+    }
+    if (key === STORE.water) {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      return JSON.stringify(sanitizeWaterMapObj(parsed));
+    }
     if (key === STORE.targets) {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
       const out = Object.create(null);
@@ -2194,14 +3550,32 @@ function requestAdaptation() {
       }
 
       for (const wk of BACKUP_WHITELIST) {
+        localStorage.removeItem(wk);
         if (wk === STORE.completed) {
           sessionStorage.removeItem(STORE.completed);
-        } else {
-          localStorage.removeItem(wk);
+          sessionStorage.removeItem(STORE.completedLegacy);
+        }
+        if (wk === STORE.water) {
+          sessionStorage.removeItem(STORE.waterCustom);
+          sessionStorage.removeItem(STORE.waterCustomLegacy);
+          sessionStorage.removeItem(STORE.waterSlots);
+          sessionStorage.removeItem(STORE.waterSlotsLegacy);
         }
       }
 
-      for (const [key, serialized] of validEntries) {
+      const importedMap = new Map(validEntries);
+      if (importedMap.has(STORE.completed) && !importedMap.has(STORE.workoutCompleted)) {
+        try {
+          const legacyArr = JSON.parse(importedMap.get(STORE.completed));
+          const parsedLogs = importedMap.has(STORE.workoutLogs) ? JSON.parse(importedMap.get(STORE.workoutLogs)) : null;
+          const migratedCompleted = mapLegacyCompletedArrayToDateMap(legacyArr, parsedLogs);
+          importedMap.set(STORE.workoutCompleted, JSON.stringify(migratedCompleted));
+        } catch {
+          // ignore malformed legacy completed array
+        }
+      }
+
+      for (const [key, serialized] of importedMap.entries()) {
         if (key === STORE.completed) {
           ssSet(STORE.completed, serialized);
         } else {
@@ -2209,7 +3583,7 @@ function requestAdaptation() {
         }
       }
 
-      // Refresh UI, goals, weigh-ins, targets, profile, and workout completion
+      // Refresh UI, goals, weigh-ins, targets, profile, water, circuit config, and workout completion
       applyLayoutSequenceFromStorage();
       applyVisibilityFromStorage();
 
@@ -2218,6 +3592,12 @@ function requestAdaptation() {
       setNutritionPlan(localStorage.getItem(STORE.nutritionPlan) || 'c');
       setEquipmentMode(lsGet(STORE.equip, STORE.equipLegacy) || 'all');
       setIntensityLevel(lsGet(STORE.intensity, STORE.intensityLegacy) || 'standard');
+      if (typeof window.__reloadWaterFromStorage === 'function') {
+        window.__reloadWaterFromStorage();
+      }
+      if (typeof window.__reloadCircuitConfigFromStorage === 'function') {
+        window.__reloadCircuitConfigFromStorage();
+      }
       reloadWorkoutCompletionFromStorage();
       if (typeof window.__reloadWorkoutLogsFromStorage === 'function') {
         window.__reloadWorkoutLogsFromStorage();
@@ -2229,7 +3609,7 @@ function requestAdaptation() {
         window.__refreshGoalTracker();
       }
 
-      showBackupStatus(`Imported ${validEntries.length} setting(s) and refreshed dashboard.`, 'success');
+      showBackupStatus(`Imported ${importedMap.size} setting(s) and refreshed dashboard.`, 'success');
     } catch {
       showBackupStatus('Import failed: could not read the selected file.', 'error');
     } finally {
@@ -2318,15 +3698,47 @@ if ('serviceWorker' in navigator) {
 
   // ---- Storage Load/Save ----
   function loadHabitsMap() {
-    try { return JSON.parse(localStorage.getItem(STORE.habits)) || {}; }
-    catch { return {}; }
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORE.habits));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const out = {};
+      for (const k of Object.keys(parsed)) {
+        if (!Object.hasOwn(parsed, k) || LOG_UNSAFE_KEYS.has(k) || typeof k !== 'string' || k.length === 0) continue;
+        const val = parsed[k];
+        if (!Array.isArray(val)) continue;
+        out[k] = [...new Set(val.filter(id => typeof id === 'string'))];
+      }
+      return out;
+    } catch { return {}; }
   }
   function saveHabitsMap(map) {
     localStorage.setItem(STORE.habits, JSON.stringify(map));
   }
   function loadGoalPrefs() {
-    try { return JSON.parse(localStorage.getItem(STORE.goalPrefs)) || {}; }
-    catch { return {}; }
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORE.goalPrefs));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const out = {};
+      if (typeof parsed.wheySwap === 'boolean') {
+        out.wheySwap = parsed.wheySwap;
+      }
+      for (const dayKey of DAY_KEYS) {
+        if (!Object.hasOwn(parsed, dayKey)) continue;
+        const entry = parsed[dayKey];
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const cleanEntry = {};
+        if (typeof entry.lunch === 'string' && (entry.lunch === 'none' || Object.hasOwn(LUNCH_OPTIONS, entry.lunch))) {
+          cleanEntry.lunch = entry.lunch;
+        }
+        if (typeof entry.dinner === 'string' && Object.hasOwn(DINNER_OPTIONS, entry.dinner)) {
+          cleanEntry.dinner = entry.dinner;
+        }
+        if (Object.keys(cleanEntry).length > 0) {
+          out[dayKey] = cleanEntry;
+        }
+      }
+      return out;
+    } catch { return {}; }
   }
   function saveGoalPrefs(prefs) {
     localStorage.setItem(STORE.goalPrefs, JSON.stringify(prefs));
@@ -2346,6 +3758,22 @@ if ('serviceWorker' in navigator) {
   const goalHabitPanel = document.getElementById('goalHabitPanel');
   const goalWeeklyAvgText = document.getElementById('goalWeeklyAvgText');
   const goalWeeklyDeficitPill = document.getElementById('goalWeeklyDeficitPill');
+  const habitFilterBar = document.getElementById('habitFilterBar');
+  const goalResetUndoBar = document.getElementById('goalResetUndoBar');
+  const btnGoalUndoReset = document.getElementById('btnGoalUndoReset');
+  const goalCircuitCard = document.getElementById('goalCircuitCard');
+
+  let activeHabitFilter = 'all';
+  let lastGoalResetSnapshot = null;
+  let goalUndoTimer = null;
+
+  function hideGoalUndoBar() {
+    if (goalUndoTimer) {
+      clearTimeout(goalUndoTimer);
+      goalUndoTimer = null;
+    }
+    if (goalResetUndoBar) goalResetUndoBar.hidden = true;
+  }
 
   function getDayPrefs(dayKey) {
     const def = ROTATION_DEFAULTS[dayKey] || ROTATION_DEFAULTS.mon;
@@ -2363,18 +3791,14 @@ if ('serviceWorker' in navigator) {
 
   function getCircuitLogSummary(iso) {
     if (!iso) return { totalSets: 0, pullReps: 0, pushReps: 0, squatReps: 0 };
-    const logs = typeof window.__getWorkoutLogs === 'function' ? window.__getWorkoutLogs() : {};
-    const dayObj = logs && Object.hasOwn(logs, iso) ? logs[iso] : null;
-    if (!dayObj) return { totalSets: 0, pullReps: 0, pushReps: 0, squatReps: 0 };
-    const sum = (arr) => (Array.isArray(arr) ? arr.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0) : 0);
-    const pullSets = dayObj.foundation_pullups?.sets || [];
-    const pushSets = dayObj.foundation_pushups?.sets || [];
-    const squatSets = dayObj.foundation_squats?.sets || [];
+    const pull = getCircuitState(iso, 'foundation_pullups');
+    const push = getCircuitState(iso, 'foundation_pushups');
+    const squat = getCircuitState(iso, 'foundation_squats');
     return {
-      totalSets: pullSets.length + pushSets.length + squatSets.length,
-      pullReps: sum(pullSets),
-      pushReps: sum(pushSets),
-      squatReps: sum(squatSets),
+      totalSets: pull.completedSets + push.completedSets + squat.completedSets,
+      pullReps: pull.completedReps,
+      pushReps: push.completedReps,
+      squatReps: squat.completedReps,
     };
   }
 
@@ -2590,9 +4014,10 @@ if ('serviceWorker' in navigator) {
     return streak;
   }
 
-  function renderGoalDayPills() {
+  function renderGoalDayPills(userTriggered = false) {
     const todayKey = getDayKey(getTodayISO());
     if (!goalDayPills) return;
+    let activeBtn = null;
     goalDayPills.querySelectorAll('.goal-day-pill').forEach((btn) => {
       const k = btn.dataset.gday;
       const isSelected = k === activeDayKey;
@@ -2600,7 +4025,11 @@ if ('serviceWorker' in navigator) {
       btn.classList.toggle('is-today', k === todayKey);
       btn.setAttribute('aria-selected', String(isSelected));
       btn.tabIndex = isSelected ? 0 : -1;
+      if (isSelected) activeBtn = btn;
     });
+    if (activeBtn) {
+      scrollTabIntoViewHorizontally(goalDayPills, activeBtn, userTriggered);
+    }
     if (goalHabitPanel) {
       goalHabitPanel.setAttribute('aria-labelledby', `gtab-${activeDayKey}`);
     }
@@ -2744,15 +4173,36 @@ if ('serviceWorker' in navigator) {
     }
   }
 
+  const weeklyAdherenceBars = document.getElementById('weeklyAdherenceBars');
+  if (weeklyAdherenceBars) {
+    weeklyAdherenceBars.addEventListener('click', (e) => {
+      const btn = e.target.closest('.week-bar-btn');
+      if (!btn || !btn.dataset.wday) return;
+      activeDayKey = btn.dataset.wday;
+      renderAllGoalUI(true);
+    });
+  }
+
   function renderWeeklyAdherence() {
-    const container = document.getElementById('weeklyAdherenceBars');
+    const container = weeklyAdherenceBars;
     const pctBadge = document.getElementById('weeklyAdherencePct');
     if (!container) return;
+
+    const needsInit = container.querySelectorAll('.week-bar-btn').length !== DAY_KEYS.length;
+    if (needsInit) {
+      container.innerHTML = DAY_KEYS.map((key) => `
+        <button type="button" class="week-bar-btn" data-wday="${key}" aria-label="${DAY_NAMES[key]} adherence 0%">
+          <span class="week-bar-track"><span class="week-bar-fill" style="block-size: 0%;"></span></span>
+          <span class="week-bar-day">${key.toUpperCase()}</span>
+          <span class="week-bar-pct">0%</span>
+        </button>
+      `).join('');
+    }
 
     let totalDone = 0;
     let totalAll = 0;
 
-    container.innerHTML = DAY_KEYS.map((key) => {
+    DAY_KEYS.forEach((key) => {
       const iso = weekDates[key];
       const list = getHabitsForDay(key);
       const validIds = new Set(list.map(h => h.id));
@@ -2760,49 +4210,87 @@ if ('serviceWorker' in navigator) {
       const pct = list.length ? Math.round((done / list.length) * 100) : 0;
       totalDone += done;
       totalAll += list.length;
-      return `
-        <button type="button" class="week-bar-btn ${key === activeDayKey ? 'active' : ''} ${pct === 100 ? 'is-complete' : ''}" data-wday="${key}" aria-label="${DAY_NAMES[key]} adherence ${pct}%">
-          <span class="week-bar-track"><span class="week-bar-fill" style="block-size: ${pct}%;"></span></span>
-          <span class="week-bar-day">${key.toUpperCase()}</span>
-          <span class="week-bar-pct">${pct}%</span>
-        </button>
-      `;
-    }).join('');
+
+      const btn = container.querySelector(`.week-bar-btn[data-wday="${key}"]`);
+      if (btn) {
+        btn.classList.toggle('active', key === activeDayKey);
+        btn.classList.toggle('is-complete', pct === 100);
+        btn.setAttribute('aria-label', `${DAY_NAMES[key]} adherence ${pct}%`);
+        const fill = btn.querySelector('.week-bar-fill');
+        if (fill) fill.style.blockSize = `${pct}%`;
+        const pctEl = btn.querySelector('.week-bar-pct');
+        if (pctEl) pctEl.textContent = `${pct}%`;
+      }
+    });
 
     if (pctBadge) {
       const weekPct = totalAll ? Math.round((totalDone / totalAll) * 100) : 0;
       pctBadge.textContent = `${weekPct}% week (${totalDone}/${totalAll})`;
     }
+  }
 
-    container.querySelectorAll('.week-bar-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        activeDayKey = btn.dataset.wday;
-        renderAllGoalUI();
+  function updateHabitCardDOM(card, isDone) {
+    if (!card) return;
+    card.classList.toggle('is-checked', isDone);
+    const cb = card.querySelector('.habit-checkbox');
+    if (cb && cb.checked !== isDone) cb.checked = isDone;
+    const statusPill = card.querySelector('.habit-status-pill');
+    if (statusPill) {
+      statusPill.textContent = isDone ? 'Done' : 'Pending';
+      statusPill.classList.toggle('is-done', isDone);
+    }
+  }
+
+  function applyHabitFilterInPlace(habits = null, checked = null) {
+    const activeISO = weekDates[activeDayKey];
+    const list = habits || getHabitsForDay(activeDayKey, activeISO);
+    const validIds = new Set(list.map(h => h.id));
+    const checkedSet = checked || getCheckedSetForDate(activeISO, validIds);
+
+    const totalCount = list.length;
+    const doneCount = checkedSet.size;
+    const todoCount = Math.max(0, totalCount - doneCount);
+
+    if (habitFilterBar) {
+      habitFilterBar.querySelectorAll('[data-habit-filter]').forEach((btn) => {
+        const mode = btn.dataset.habitFilter;
+        const isSelected = mode === activeHabitFilter;
+        btn.classList.toggle('active', isSelected);
+        btn.setAttribute('aria-pressed', String(isSelected));
+        if (mode === 'all') btn.textContent = `All (${totalCount})`;
+        else if (mode === 'todo') btn.textContent = `To Do (${todoCount})`;
+        else if (mode === 'done') btn.textContent = `Done (${doneCount})`;
       });
+    }
+
+    habitGrid.querySelectorAll('.habit-card').forEach((card) => {
+      const cb = card.querySelector('.habit-checkbox');
+      const isDone = cb ? cb.checked : card.classList.contains('is-checked');
+      const matches = activeHabitFilter === 'all'
+        || (activeHabitFilter === 'done' && isDone)
+        || (activeHabitFilter === 'todo' && !isDone);
+      const hasFocus = card.contains(document.activeElement);
+      const shouldHide = !matches && !hasFocus;
+      card.hidden = shouldHide;
+      card.style.display = shouldHide ? 'none' : '';
     });
   }
 
-  function renderAllGoalUI() {
-    weekDates = getCurrentWeekDates();
-    const activeISO = weekDates[activeDayKey];
+  function updateGoalMetricsInPlace(dayKey = activeDayKey, activeISO = weekDates[activeDayKey]) {
     const todayISO = getTodayISO();
-    const habits = getHabitsForDay(activeDayKey, activeISO);
+    const habits = getHabitsForDay(dayKey, activeISO);
     const validIds = new Set(habits.map(h => h.id));
     const checked = getCheckedSetForDate(activeISO, validIds);
-    const prefs = getDayPrefs(activeDayKey);
-    const isSun = activeDayKey === 'sun';
-
-    renderGoalDayPills();
-    renderGoalMealSelectors();
-    renderFastingClock();
+    const prefs = getDayPrefs(dayKey);
+    const isSun = dayKey === 'sun';
 
     if (goalActiveDateBadge) {
       goalActiveDateBadge.textContent = activeISO === todayISO
-        ? `Today · ${DAY_NAMES[activeDayKey]} (${activeISO})`
-        : `${DAY_NAMES[activeDayKey]} (${activeISO})`;
+        ? `Today · ${DAY_NAMES[dayKey]} (${activeISO})`
+        : `${DAY_NAMES[dayKey]} (${activeISO})`;
     }
     if (goalDayModeLabel) {
-      goalDayModeLabel.textContent = isSun ? 'Sunday · 24h Fast' : (activeDayKey === 'sat' ? 'Saturday · Badminton + 12/12' : 'Mon–Fri · 12/12 Fast');
+      goalDayModeLabel.textContent = isSun ? 'Sunday · 24h Fast' : (dayKey === 'sat' ? 'Saturday · Badminton + 12/12' : 'Mon–Fri · 12/12 Fast');
     }
     if (goalRotationLabel) {
       const lunchLbl = isSun ? 'No Lunch' : (prefs.lunch === 'soy' ? 'Soy-Chunk' : 'Dal');
@@ -2810,7 +4298,6 @@ if ('serviceWorker' in navigator) {
       goalRotationLabel.textContent = `${lunchLbl} + ${dinLbl}${prefs.wheySwap ? ' + Whey' : ''}`;
     }
 
-    // Calculate planned vs checked kcal & protein
     let plannedKcal = 0;
     let plannedProtein = 0;
     let checkedKcal = 0;
@@ -2827,7 +4314,6 @@ if ('serviceWorker' in navigator) {
       }
     });
 
-    // Respect user custom targets from Settings when modified away from defaults on Mon-Sat
     const customKcal = parseInt(cfgTargetKcal?.value || '', 10);
     const customProtein = parseInt(cfgTargetProtein?.value || '', 10);
     const targetKcal = (!isSun && !isNaN(customKcal) && customKcal > 0 && customKcal !== 1450)
@@ -2883,7 +4369,70 @@ if ('serviceWorker' in navigator) {
         : `<b>${checkedProtein}</b> / ${targetProtein} g`;
     }
 
-    // Render checklist cards
+    applyHabitFilterInPlace(habits, checked);
+    renderWeeklyAdherence();
+  }
+
+  function updateHabitLiveLogsInPlace() {
+    const activeISO = weekDates[activeDayKey];
+    const habits = getHabitsForDay(activeDayKey, activeISO);
+    habits.forEach((h) => {
+      const cb = habitGrid.querySelector(`.habit-checkbox[data-habit-id="${CSS.escape(h.id)}"]`);
+      const card = cb?.closest('.habit-card');
+      const body = card?.querySelector('.habit-body');
+      if (!body) return;
+      let chip = body.querySelector('.habit-live-log');
+      if (h.liveLog) {
+        if (!chip) {
+          chip = document.createElement('span');
+          chip.className = 'habit-live-log';
+          body.appendChild(chip);
+        }
+        chip.textContent = h.liveLog;
+      } else if (chip) {
+        chip.remove();
+      }
+    });
+  }
+
+  // Single delegated change handler on #habitChecklistGrid (never destroys checkboxes on toggle)
+  habitGrid.addEventListener('change', (e) => {
+    const cb = e.target.closest('.habit-checkbox');
+    if (!cb) return;
+    const id = cb.dataset.habitId;
+    if (!id) return;
+    const activeISO = weekDates[activeDayKey];
+    setHabitChecked(activeISO, id, cb.checked);
+    hideGoalUndoBar();
+    const card = cb.closest('.habit-card');
+    updateHabitCardDOM(card, cb.checked);
+    updateGoalMetricsInPlace(activeDayKey, activeISO);
+    const title = card?.querySelector('.habit-title')?.textContent?.trim() || 'Habit';
+    announceA11y(`${title} ${cb.checked ? 'checked' : 'unchecked'}.`);
+  });
+
+  if (habitFilterBar) {
+    habitFilterBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-habit-filter]');
+      if (!btn) return;
+      activeHabitFilter = btn.dataset.habitFilter || 'all';
+      applyHabitFilterInPlace();
+      announceA11y(`Showing ${btn.textContent} habits.`);
+    });
+  }
+
+  function renderAllGoalUI(userTriggered = false) {
+    weekDates = getCurrentWeekDates();
+    const activeISO = weekDates[activeDayKey];
+    const habits = getHabitsForDay(activeDayKey, activeISO);
+    const validIds = new Set(habits.map(h => h.id));
+    const checked = getCheckedSetForDate(activeISO, validIds);
+
+    renderGoalDayPills(userTriggered);
+    renderGoalMealSelectors();
+    renderFastingClock();
+
+    // Full checklist render occurs ONLY on day/meal/prefs/init transitions, NEVER on checkbox toggle
     habitGrid.innerHTML = habits.map(h => {
       const isDone = checked.has(h.id);
       const macroBadge = (h.kcal > 0 || h.protein > 0)
@@ -2900,6 +4449,7 @@ if ('serviceWorker' in navigator) {
               <span class="habit-top">
                 <span class="habit-time">${h.time}</span>
                 ${macroBadge}
+                <span class="habit-status-pill ${isDone ? 'is-done' : ''}">${isDone ? 'Done' : 'Pending'}</span>
               </span>
               <span class="habit-title">${h.title}</span>
               <span class="habit-desc">${h.desc}</span>
@@ -2910,16 +4460,11 @@ if ('serviceWorker' in navigator) {
       `;
     }).join('');
 
-    habitGrid.querySelectorAll('.habit-checkbox').forEach(cb => {
-      cb.addEventListener('change', (e) => {
-        const id = e.target.dataset.habitId;
-        setHabitChecked(activeISO, id, e.target.checked);
-        renderAllGoalUI();
-        announceA11y(`${e.target.closest('.habit-card').querySelector('.habit-title')?.textContent} ${e.target.checked ? 'checked' : 'unchecked'}.`);
-      });
-    });
+    updateGoalMetricsInPlace(activeDayKey, activeISO);
 
-    renderWeeklyAdherence();
+    if (goalCircuitCard && typeof window.__renderGoalCircuitWidget === 'function') {
+      window.__renderGoalCircuitWidget(goalCircuitCard, activeISO);
+    }
   }
 
   // Day pill click & arrow key navigation
@@ -2928,7 +4473,7 @@ if ('serviceWorker' in navigator) {
     pills.forEach((btn, idx) => {
       btn.addEventListener('click', () => {
         activeDayKey = btn.dataset.gday;
-        renderAllGoalUI();
+        renderAllGoalUI(true);
       });
       btn.addEventListener('keydown', (e) => {
         let next = null;
@@ -2939,7 +4484,7 @@ if ('serviceWorker' in navigator) {
         if (next !== null) {
           e.preventDefault();
           activeDayKey = pills[next].dataset.gday;
-          renderAllGoalUI();
+          renderAllGoalUI(true);
           pills[next].focus();
         }
       });
@@ -2953,7 +4498,7 @@ if ('serviceWorker' in navigator) {
         if (activeDayKey === 'sun') return;
         goalPrefs[activeDayKey] = { ...getDayPrefs(activeDayKey), lunch: btn.dataset.lunch };
         saveGoalPrefs(goalPrefs);
-        renderAllGoalUI();
+        renderAllGoalUI(false);
         announceA11y(`Lunch updated to ${btn.textContent}`);
       });
     });
@@ -2965,7 +4510,7 @@ if ('serviceWorker' in navigator) {
         if (btn.disabled) return;
         goalPrefs[activeDayKey] = { ...getDayPrefs(activeDayKey), dinner: btn.dataset.dinner };
         saveGoalPrefs(goalPrefs);
-        renderAllGoalUI();
+        renderAllGoalUI(false);
         announceA11y(`Dinner protein updated to ${btn.textContent}`);
       });
     });
@@ -2978,7 +4523,7 @@ if ('serviceWorker' in navigator) {
         optWheySwap.setAttribute('aria-checked', String(e.target.checked));
       }
       saveGoalPrefs(goalPrefs);
-      renderAllGoalUI();
+      renderAllGoalUI(false);
       announceA11y(e.target.checked ? 'Whey swap enabled (+19g protein).' : 'Whey swap disabled (150 ml milk).');
     });
   }
@@ -2986,10 +4531,53 @@ if ('serviceWorker' in navigator) {
   if (btnGoalResetDay) {
     btnGoalResetDay.addEventListener('click', () => {
       const iso = weekDates[activeDayKey];
+      const prevIds = [...getCheckedSetForDate(iso)];
+      lastGoalResetSnapshot = { iso, dayKey: activeDayKey, ids: prevIds };
+
       delete habitsMap[iso];
       saveHabitsMap(habitsMap);
-      renderAllGoalUI();
+
+      habitGrid.querySelectorAll('.habit-card').forEach((card) => {
+        updateHabitCardDOM(card, false);
+      });
+      updateGoalMetricsInPlace(activeDayKey, iso);
+
+      if (goalResetUndoBar) {
+        const msgEl = goalResetUndoBar.querySelector('.undo-bar-msg');
+        if (msgEl) msgEl.textContent = `Cleared ${DAY_NAMES[activeDayKey]} habits.`;
+        goalResetUndoBar.hidden = false;
+        if (goalUndoTimer) clearTimeout(goalUndoTimer);
+        goalUndoTimer = setTimeout(hideGoalUndoBar, 8000);
+      }
       announceA11y(`Cleared checks for ${DAY_NAMES[activeDayKey]}.`);
+    });
+  }
+
+  if (btnGoalUndoReset) {
+    btnGoalUndoReset.addEventListener('click', () => {
+      if (!lastGoalResetSnapshot) return;
+      const { iso, dayKey, ids } = lastGoalResetSnapshot;
+      if (ids.length > 0) {
+        habitsMap[iso] = [...ids];
+      } else {
+        delete habitsMap[iso];
+      }
+      saveHabitsMap(habitsMap);
+      lastGoalResetSnapshot = null;
+      hideGoalUndoBar();
+
+      if (iso === weekDates[activeDayKey]) {
+        const restoredSet = new Set(ids);
+        habitGrid.querySelectorAll('.habit-card').forEach((card) => {
+          const cb = card.querySelector('.habit-checkbox');
+          updateHabitCardDOM(card, Boolean(cb && restoredSet.has(cb.dataset.habitId)));
+        });
+        updateGoalMetricsInPlace(activeDayKey, iso);
+      } else {
+        activeDayKey = dayKey;
+        renderAllGoalUI(false);
+      }
+      announceA11y(`Restored habits for ${DAY_NAMES[dayKey]}.`);
     });
   }
 
@@ -3002,7 +4590,7 @@ if ('serviceWorker' in navigator) {
       const def = ROTATION_DEFAULTS[day];
       goalPrefs[day] = { lunch: def.lunch, dinner: def.dinner };
       saveGoalPrefs(goalPrefs);
-      renderAllGoalUI();
+      renderAllGoalUI(true);
       document.getElementById('goals')?.scrollIntoView({ behavior: 'smooth' });
       announceA11y(`Loaded ${DAY_NAMES[day]} rotation (${def.label}) into Goal Tracker.`);
     });
@@ -3050,6 +4638,34 @@ if ('serviceWorker' in navigator) {
     });
   });
 
+  function startTimerCountdown() {
+    if (timerInterval) return;
+    if (timerRemSec <= 0) timerRemSec = timerBaseSec;
+    timerInterval = setInterval(() => {
+      timerRemSec = Math.max(0, timerRemSec - 1);
+      renderTimer();
+      if (timerRemSec === 0) {
+        stopTimer();
+        if (navigator.vibrate) navigator.vibrate([100, 60, 100]);
+        announceA11y('Session timer complete!');
+      }
+    }, 1000);
+    renderTimer();
+  }
+
+  window.__startPresetTimer = (seconds, label) => {
+    stopTimer();
+    const targetSec = parseInt(seconds || '75', 10);
+    timerBaseSec = Number.isFinite(targetSec) && targetSec > 0 ? targetSec : 75;
+    timerRemSec = timerBaseSec;
+    timerPresets.forEach((b) => {
+      b.classList.toggle('active', parseInt(b.dataset.seconds || '0', 10) === timerBaseSec);
+    });
+    if (timerLabel) timerLabel.textContent = label || '75s Strength Set Rest (3×6)';
+    startTimerCountdown();
+    announceA11y(`Started ${timerBaseSec}s rest timer.`);
+  };
+
   if (btnTimerToggle) {
     btnTimerToggle.addEventListener('click', () => {
       if (timerInterval) {
@@ -3057,17 +4673,7 @@ if ('serviceWorker' in navigator) {
         announceA11y('Timer paused.');
         return;
       }
-      if (timerRemSec <= 0) timerRemSec = timerBaseSec;
-      timerInterval = setInterval(() => {
-        timerRemSec = Math.max(0, timerRemSec - 1);
-        renderTimer();
-        if (timerRemSec === 0) {
-          stopTimer();
-          if (navigator.vibrate) navigator.vibrate([100, 60, 100]);
-          announceA11y('Session timer complete!');
-        }
-      }, 1000);
-      renderTimer();
+      startTimerCountdown();
       announceA11y('Timer started.');
     });
   }
@@ -3093,8 +4699,24 @@ if ('serviceWorker' in navigator) {
 
   function loadWeighins() {
     try {
-      const arr = JSON.parse(localStorage.getItem(STORE.weighins)) || [];
-      return Array.isArray(arr) ? arr.sort((a, b) => a.date.localeCompare(b.date)) : [];
+      const arr = JSON.parse(localStorage.getItem(STORE.weighins));
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .filter(w => {
+          if (!w || typeof w !== 'object' || Array.isArray(w)) return false;
+          const date = typeof w.date === 'string' ? w.date.trim() : '';
+          return isValidISODate(date)
+            && typeof w.kg === 'number'
+            && Number.isFinite(w.kg)
+            && w.kg >= 35
+            && w.kg <= 200;
+        })
+        .map(w => ({
+          date: w.date.trim(),
+          kg: w.kg,
+          runDown: Boolean(w.runDown),
+        }))
+        .sort((a, b) => a.date.localeCompare(b.date));
     } catch { return []; }
   }
   function saveWeighins(arr) {
@@ -3223,17 +4845,46 @@ if ('serviceWorker' in navigator) {
     });
   }
 
-  // Initial render + 30s clock refresh + Settings sync hook
-  window.__refreshGoalTracker = renderAllGoalUI;
+  // Initial render + 30s clock/midnight-rollover refresh + Settings/Circuit sync hooks
+  window.__refreshGoalTracker = () => renderAllGoalUI(false);
+  window.__refreshGoalCircuitAndLiveLogs = (changedDateISO) => {
+    const activeISO = weekDates[activeDayKey];
+    if (!changedDateISO || changedDateISO === activeISO) {
+      updateHabitLiveLogsInPlace();
+      if (goalCircuitCard && typeof window.__renderGoalCircuitWidget === 'function') {
+        window.__renderGoalCircuitWidget(goalCircuitCard, activeISO);
+      }
+    }
+  };
   window.__reloadGoalTrackerFromStorage = () => {
     habitsMap = loadHabitsMap();
     goalPrefs = loadGoalPrefs();
     weighins = loadWeighins();
-    renderAllGoalUI();
+    renderAllGoalUI(false);
     renderWeighins();
   };
-  renderAllGoalUI();
+  renderAllGoalUI(false);
   renderTimer();
   renderWeighins();
-  setInterval(renderFastingClock, 30000);
+
+  let lastKnownTodayISO = getTodayISO();
+  setInterval(() => {
+    const nowISO = getTodayISO();
+    if (nowISO !== lastKnownTodayISO) {
+      const prevTodayKey = getDayKey(lastKnownTodayISO);
+      lastKnownTodayISO = nowISO;
+      weekDates = getCurrentWeekDates();
+      if (activeDayKey === prevTodayKey) {
+        activeDayKey = getDayKey(nowISO);
+      }
+      renderAllGoalUI(false);
+      if (typeof window.__refreshWorkoutForDateChange === 'function') {
+        window.__refreshWorkoutForDateChange();
+      }
+      if (typeof window.__refreshWaterForToday === 'function') {
+        window.__refreshWaterForToday();
+      }
+    }
+    renderFastingClock();
+  }, 30000);
 })();

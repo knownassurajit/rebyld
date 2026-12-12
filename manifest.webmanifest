@@ -1,7 +1,7 @@
 {
-  "name": "rebyld.",
+  "name": "rebyld. — 1,450 kcal Fat-Loss & 12/12 Fasting Tracker",
   "short_name": "rebyld.",
-  "description": "12-week bodyweight & dumbbell performance system — nutrition, training, recovery.",
+  "description": "1,450 kcal fat-loss & 12/12 fasting tracker with Sunday 24h fast, configurable daily circuit rep logger, hydration, and 2–3 week weigh-in trend adjuster.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
