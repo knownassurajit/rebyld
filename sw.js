@@ -28,6 +28,14 @@ function isCoreShellRequest(req, url) {
   return SHELL_PATHS.has(relPath);
 }
 
+function isPrivacyPolicyRequest(url) {
+  const scopePath = new URL(self.registration.scope).pathname.replace(/\/$/, '');
+  const relPath = url.pathname.startsWith(scopePath)
+    ? (url.pathname.slice(scopePath.length) || '/')
+    : url.pathname;
+  return relPath === '/legal/privacy' || relPath.startsWith('/legal/privacy/');
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting())
@@ -48,6 +56,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (isPrivacyPolicyRequest(url)) return;
 
   // Core shell documents & navigation: network-first with cache fallback
   if (isCoreShellRequest(req, url)) {

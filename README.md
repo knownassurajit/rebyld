@@ -190,3 +190,7 @@ Each exercise row or warm-up item can open a demo overlay that includes:
 - The app is intentionally front-end only and uses browser storage for persistence.
 - It is suitable for small personal-use dashboards and quick iteration without a backend.
 - If new features are added, they should preserve the current storage compatibility and migration patterns already in place.
+
+## Privacy
+
+Read the [rebyld. Privacy Policy](https://knownassurajit.github.io/rebyld/legal/privacy/).
