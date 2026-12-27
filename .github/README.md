@@ -21,4 +21,4 @@
 | `pr-summary` | PRs into main | sticky CI comment |
 | `deploy` | push to main | GitHub Pages (`actions/deploy-pages`) |
 
-The Pages artifact excludes `.git`, `.github`, `server`, and `node_modules`. Host the Express backend separately and set `window.__REBYLD_BACKEND_URL__`.
+The Pages artifact excludes `.git`, `.github`, `server`, and `node_modules`. The current static frontend does not call the optional Express adaptation backend; hosting that backend separately does not enable plan adaptation in the UI.
